@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.4 - Unreleased
+## 0.2.4 - 2026-11-28
 
 ### Added
 - **`latch status`**: one screen on `latch.lock` and whether LatchVerify wrote it, the review queue by tier, rejections, each MCP client and how many of its servers are protected, and whether the app runs. `--json` for scripts.
