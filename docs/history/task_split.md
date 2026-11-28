@@ -804,7 +804,7 @@ Run after Person 1 Tasks 1–6 and Person 2 Tasks 1–6 are merged, on a fresh `
 Run after every task is merged:
 
 - [ ] Every task's Verify block passes on `main`.
-- [ ] `pnpm build` works, then the full [`docs/DEMO.md`](docs/DEMO.md) script runs start to finish: init, commit `latch.lock`, rug pull, proxy blocks, review UI shows "⚠ New capability: filesystem read, unconstrained", `latch verify` exits non-zero.
+- [ ] `pnpm build` works, then the full [`docs/DEMO.md`](../DEMO.md) script runs start to finish: init, commit `latch.lock`, rug pull, proxy blocks, review UI shows "⚠ New capability: filesystem read, unconstrained", `latch verify` exits non-zero.
 - [ ] `latch review` approves the change, and `latch verify` then exits 0.
 
 ## PR rules
