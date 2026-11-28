@@ -92,7 +92,9 @@ that blocks on every reword gets disabled by its users.
 - Analysis pipeline: `src/analyze/` (hash, capabilities, unicode, patterns,
   differ, tiers, llm).
 - State: `src/store/` (`lockfile.ts` for `latch.lock`; `pending.ts`, `rejected.ts` and
-  `events.ts` for `.latch/`). Atomic writes go through `replace.ts` (`writeFileAtomic`, ending
+  `events.ts` for `.latch/`; `decisions.ts` for decisions shared by the CLI and the API: approve
+  low-risk, un-reject, forget a server, each under the queue lock). The API reads the event log
+  through `cachedEventReader`, which reuses the last read while the files are unchanged. Atomic writes go through `replace.ts` (`writeFileAtomic`, ending
   with `replaceFile`, which retries the rename on Windows while another process holds the
   target). `lock.ts` `withFileLock` is the cross-process lock (owner token, heartbeat).
 - Tamper detection: `src/store/integrity.ts` `LockIntegrity`. `writeLockfile` records every
@@ -101,7 +103,8 @@ that blocks on every reword gets disabled by its users.
   (`commands/lock.ts`) handles edits made outside LatchVerify. Tests point
   `LATCH_INTEGRITY_DIR` at a temp dir (`tests/setup.ts`).
 - Logging: `src/log.ts` `createLogger`, leveled by `LATCH_LOG_LEVEL`, stderr only.
-- CLI: `src/cli.ts` wires `src/commands/*`. `latch setup` (`commands/setup.ts`) is
+- CLI: `src/cli.ts` wires `src/commands/*` (`status.ts` for `latch status`; `decisions.ts` for
+  `review --approve-safe`, `rejected` and `forget`). `latch setup` (`commands/setup.ts`) is
   `latch init` for one client (or `--all`) with no questions, plus `--remove` to unwrap; installers
   run plain `setup` (it lists clients and links nothing without a terminal) and `setup --remove --all`.
   The Windows installer's `linkclients` task (unticked, and never during an update) runs `setup --all`.
@@ -183,7 +186,8 @@ settings.json's `devMode`, the Settings switch, read per request, unless `--dev`
 for the run, which is `devLocked`; the `devOnly` middleware 404s `/api/dev/*` and `/api/simulate` while it is off), `GET /api/clients`
 (per client: answer, files, each server's program, link and pin state; never args or env),
 `POST /api/clients/:id/connect|disconnect`, `GET|PUT /api/settings`, `GET /api/pending`, `GET /api/pending/:id`,
-`POST /api/pending/:id/approve|reject`, `GET /api/events?limit=`, `GET /api/lockfile`,
+`POST /api/pending/:id/approve|reject`, `POST /api/pending/approve-safe` (every tier 0 and 1 change), `GET /api/rejected`,
+`POST /api/rejected/:changeId/remove` (logs `unrejected`), `POST /api/servers/:id/forget`, `GET /api/events?limit=`, `GET /api/lockfile`,
 `GET /api/lockfile/git` (read-only `git status`/`git log` of `latch.lock`, in
 `src/ui/git.ts`), `/api/dev/presets` (development mode only), `POST /api/simulate` (development mode only, otherwise 404: a rug pull rehearsed in memory by
 `src/ui/simulation.ts` with the proxy's own analyzeToolList, applyApproval, shouldBlock and
@@ -192,7 +196,8 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
 `Origin`. Do not loosen these guards.
 
 **Web** (`web/src`):
-- `App.tsx` routes by hash (`lib/router.ts` parses, `lib/useRoute.ts` follows `hashchange`: `#/review/<id>`, `#/tools/<server>`, ...)
+- `App.tsx` routes by hash (`lib/router.ts` parses, `lib/useRoute.ts` follows `hashchange`: `#/review/<id>`, `#/tools/<server>`, ...;
+  Tools and Audit keep their filters in a query, `#/audit?kind=call_blocked&q=...`)
   so the same bundle works under Vite and under `latch review --ui`.
 - `components/PageTransition.tsx` fades the old page out and the new one in when the page
   changes (160 ms each way, opacity only, instant under reduced motion); changes within a page
@@ -209,8 +214,9 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
   the change it lands on; `navigate(route, { replace: true })` keeps that out of the Back history.
 - Dropdowns use `components/Select.tsx` (themed, WAI-ARIA select-only combobox; key logic in
   `lib/listbox.ts`), never a native `<select>`, whose popup the OS paints in its own colors.
-- `lib/data.tsx` loads the queue, lockfile, events, git status, clients and settings once and shares them
-  with every page. It polls every 3 s while the API is connected. Refresh, or a decision,
+- `lib/data.tsx` loads the queue, lockfile, events, git status, clients, settings and rejections once and
+  shares them with every page. It polls every 3 s while the API is connected; clients, git status,
+  settings and rejections only every tenth poll (`slowPollKey`). Refresh, or a decision,
   reloads them all.
 - `lib/api.ts` validates every response with the shared zod schemas
   (`src/schema/event.ts` holds the event log schema for this reason).

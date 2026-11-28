@@ -113,8 +113,11 @@ revert, branch protection and CODEOWNERS (for example, require the security team
 `latch.lock`). Nobody has to run or trust a separate approval service.
 
 Tier 0 and tier 1 changes do not block. The proxy logs them, and `latch review`
-offers to fold them into the lockfile so hashes stay current. Skipping that is safe,
-because they keep auto-passing.
+offers to fold them into the lockfile so hashes stay current; `latch review --approve-safe`
+folds them all in at once. Skipping that is safe, because they keep auto-passing.
+
+A server you no longer use can be dropped with `latch forget <server>`: it leaves `latch.lock`
+with its pending changes and rejections, and the diff shows up in git like any approval.
 
 ## `latch verify`: the CI contract
 
@@ -188,7 +191,7 @@ Teams that want reviewed approvals keep a committed `latch.lock` in the project 
 | Path | Contents |
 |---|---|
 | `.latch/pending.json` | Review queue (`PendingChange[]`) with before/after records, findings and the served description |
-| `.latch/rejected.json` | Definitions a reviewer rejected (server, tool, composite hash); calls to them stay blocked |
+| `.latch/rejected.json` | Definitions a reviewer rejected (server, tool, composite hash); calls to them stay blocked. `latch rejected` lists them, `latch rejected remove <change id>` takes one back |
 | `.latch/events.jsonl` | Append-only log of every proxy and CLI decision; at 5 MB it moves to `events.1.jsonl` and a new one starts |
 | `.latch/watch.pid` | The running `latch watch`, so a second one refuses to start |
 | `settings.json` (beside the per-user lockfile) | Which clients the user connected (true) or declined (false), and the notification, update and login switches |

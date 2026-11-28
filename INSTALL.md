@@ -50,8 +50,11 @@ anything. Nothing asks where a `latch.lock` is.
 Tools whose description already hides instructions are held for review instead of being pinned.
 Open **LatchVerify** from your app menu (or its tray icon) to see them.
 
-`latch review` and `latch verify` open your `latch.lock` from any directory. Inside a project
-that has its own committed `latch.lock`, they use the project's file instead.
+`latch review`, `latch verify` and `latch status` open your `latch.lock` from any directory. Inside a
+project that has its own committed `latch.lock`, they use the project's file instead.
+
+To check that everything is in place, run `latch status`: it shows your `latch.lock`, the review
+queue, each MCP client and how many of its servers are protected, and whether the app is running.
 
 No MCP client installed yet? The installer still succeeds and says so. Install your client,
 then run `latch setup` once, or connect it on the app's MCP Servers page.
