@@ -60,9 +60,9 @@ function Page({ route }: { route: Route }) {
     case "review":
       return <Review selectedId={route.id} />;
     case "tools":
-      return <Tools server={route.server} />;
+      return <Tools server={route.server} query={route.query} />;
     case "audit":
-      return <Audit />;
+      return <Audit query={route.query} />;
     case "ci":
       return <GitCi />;
     case "simulation":

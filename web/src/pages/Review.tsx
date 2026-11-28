@@ -1,10 +1,12 @@
+import type { Rejection } from "@schema/index.js";
 import { useEffect, useState } from "react";
 import { ChangeDetail, type ChangeActions } from "../components/ChangeDetail";
 import { PendingList } from "../components/PendingList";
-import { EmptyState, ErrorState, LoadingState, PageHeader, Panel } from "../components/ui";
-import { ApiUnreachableError, approveChange, rejectChange, type ReviewItem } from "../lib/api";
-import { useData } from "../lib/data";
-import { sentence } from "../lib/format";
+import { TierBadge } from "../components/TierBadge";
+import { EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass } from "../components/ui";
+import { ApiUnreachableError, approveChange, approveLowRisk, rejectChange, unrejectChange, type ReviewItem } from "../lib/api";
+import { describeError, useData } from "../lib/data";
+import { dateTime, lowRiskChanges, plural, relativeTime, sentence } from "../lib/format";
 import { navigate } from "../lib/useRoute";
 
 /**
@@ -32,7 +34,7 @@ function useSampleItems(unreachable: boolean): ReviewItem[] | null {
  * shows sample data, labeled, with both actions disabled; a real install says the API is down.
  */
 export function Review({ selectedId }: { selectedId: string | null }) {
-  const { pending, reload } = useData();
+  const { pending, rejected, reload } = useData();
   const [announcement, setAnnouncement] = useState("");
   // Decided changes stay hidden while the refetch runs, so they cannot be decided twice.
   const [decided, setDecided] = useState<ReadonlySet<string>>(new Set());
@@ -113,12 +115,118 @@ export function Review({ selectedId }: { selectedId: string | null }) {
         </Panel>
       )}
 
+      {actions && (
+        <LowRiskBar
+          items={items}
+          onApproved={(ids, message) => {
+            setDecided((current) => new Set([...current, ...ids]));
+            setAnnouncement(message);
+            reload();
+          }}
+        />
+      )}
+
       {selected && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
           <PendingList items={items} selectedId={selected.change.id} />
           <ChangeDetail key={selected.change.id} item={selected} actions={actions} />
         </div>
       )}
+
+      {rejected.status === "ready" && rejected.data.length > 0 && (
+        <RejectedPanel
+          list={rejected.data}
+          onRemoved={(entry) => {
+            setAnnouncement(`Took back the rejection of ${entry.serverId}/${entry.toolName}. It is queued for review again once its server lists it.`);
+            reload();
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Approve every tier 0 and 1 change (no capability gained or loosened) in one step. */
+function LowRiskBar({ items, onApproved }: { items: ReviewItem[]; onApproved: (ids: string[], message: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const safe = lowRiskChanges(items.map((item) => item.change));
+  if (safe.length === 0) return null;
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await approveLowRisk();
+      const skipped = result.skipped > 0 ? ` ${plural(result.skipped, "change")} could not be recorded and stay queued.` : "";
+      onApproved(
+        safe.map((change) => change.id),
+        `Approved ${plural(result.approved, "low-risk change")}. latch.lock was updated: commit it and open a pull request.${skipped}`,
+      );
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card-glass px-4 py-3 text-sm shadow-card backdrop-blur-sm">
+      <p>
+        <span className="font-medium">{plural(safe.length, "low-risk change")}</span>
+        <span className="text-muted-foreground"> (tier 0 or 1: no capability gained or loosened)</span>
+        {error && <span role="alert" className="block text-destructive">{sentence(error)}</span>}
+      </p>
+      <button type="button" className={buttonClass("primary", "sm")} disabled={busy} onClick={() => void approve()}>
+        {busy ? "Approving..." : `Approve ${safe.length === 1 ? "it" : `all ${safe.length}`}`}
+      </button>
+    </div>
+  );
+}
+
+/** Rejected definitions, which proxies keep blocking, each with Take back. */
+function RejectedPanel({ list, onRemoved }: { list: Rejection[]; onRemoved: (entry: Rejection) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async (entry: Rejection) => {
+    setBusy(entry.changeId);
+    setError(null);
+    try {
+      await unrejectChange(entry.changeId);
+      onRemoved(entry);
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Panel title={`Rejected (${list.length})`} bodyClassName="">
+      <p className="border-b px-4 py-2 text-xs text-muted-foreground">
+        Calls to these definitions stay blocked. Taking a rejection back queues the definition for review again once its server lists it.
+      </p>
+      {error && (
+        <p role="alert" className="border-b px-4 py-2 text-sm text-destructive">
+          {sentence(error)}
+        </p>
+      )}
+      <ul className="divide-y">
+        {[...list].reverse().map((entry) => (
+          <li key={entry.changeId} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <span className="min-w-0 flex-1 basis-48">
+              <span className="block break-all font-mono text-sm font-semibold">{entry.toolName}</span>
+              <span className="block text-xs text-muted-foreground">
+                {entry.serverId} · rejected{" "}
+                <time dateTime={entry.rejectedAt} title={dateTime(entry.rejectedAt)}>
+                  {relativeTime(entry.rejectedAt)}
+                </time>
+              </span>
+            </span>
+            <TierBadge tier={entry.tier} />
+            <button type="button" className={buttonClass("secondary", "sm")} disabled={busy !== null} onClick={() => void remove(entry)}>
+              {busy === entry.changeId ? "Taking back..." : "Take back"}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }

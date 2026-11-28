@@ -6,6 +6,9 @@ import { VERIFY_EXIT_CODES } from "../../web/src/lib/ci.js";
 import {
   EVENT_KINDS,
   slowPollKey,
+  lowRiskChanges,
+  filterEvents,
+  toolMatches,
   visibleText,
   approvedToolCount,
   capabilityChips,
@@ -23,7 +26,7 @@ import {
   unclaimedServers,
 } from "../../web/src/lib/format.js";
 import { mockReviewItems } from "../../web/src/lib/mock.js";
-import { href, parseRoute } from "../../web/src/lib/router.js";
+import { href, parseRoute, type Route } from "../../web/src/lib/router.js";
 
 const lock = LockFileSchema.parse(JSON.parse(readFileSync(new URL("../../latch.lock.example", import.meta.url), "utf8")));
 const [forecast, sync, alerts] = mockReviewItems.map((item) => item.change) as [PendingChange, PendingChange, PendingChange];
@@ -214,23 +217,32 @@ describe("router", () => {
     ["#/settings/extra", { page: "not-found", path: "/settings/extra" }],
     ["#/review/a/b", { page: "not-found", path: "/review/a/b" }],
     ["#/review/%E0%A4%A", { page: "review", id: null }],
+    ["#/audit?kind=call_blocked&q=forecast", { page: "audit", query: { kind: "call_blocked", q: "forecast" } }],
+    ["#/audit?kind=", { page: "audit" }],
+    ["#/tools/weather?q=read%20file", { page: "tools", server: "weather", query: { q: "read file" } }],
+    ["#/tools?q=x", { page: "tools", server: null, query: { q: "x" } }],
+    ["#/settings?tab=x", { page: "settings" }],
+    ["#/nope?x=1", { page: "not-found", path: "/nope" }],
   ])("parses %s", (hash, route) => {
     expect(parseRoute(hash)).toEqual(route);
   });
 
   it("round-trips every route through href", () => {
-    for (const route of [
+    const routes: Array<Exclude<Route, { page: "not-found" }>> = [
       { page: "overview" },
       { page: "servers" },
       { page: "review", id: "chg/../x y" },
       { page: "review", id: null },
       { page: "tools", server: "weather" },
+      { page: "tools", server: null, query: { q: "a&b=c ?" } },
       { page: "audit" },
+      { page: "audit", query: { kind: "approved", server: "weather" } },
       { page: "ci" },
       { page: "simulation" },
       { page: "devtools" },
       { page: "settings" },
-    ] as const) {
+    ];
+    for (const route of routes) {
       expect(parseRoute(href(route))).toEqual(route);
     }
   });
@@ -299,5 +311,37 @@ describe("slowPollKey", () => {
   it("changes every tenth poll, for the costly reads (clients, git, settings)", () => {
     expect([0, 1, 9].map(slowPollKey)).toEqual([0, 0, 0]);
     expect([10, 19, 20].map(slowPollKey)).toEqual([1, 1, 2]);
+  });
+});
+
+describe("lowRiskChanges", () => {
+  it("keeps tier 0 and 1 changes only, in order", () => {
+    const changes = [{ id: "a", tier: 3 }, { id: "b", tier: 0 }, { id: "c", tier: 2 }, { id: "d", tier: 1 }];
+    expect(lowRiskChanges(changes).map((c) => c.id)).toEqual(["b", "d"]);
+  });
+});
+
+describe("filterEvents", () => {
+  const log: LatchEvent[] = [
+    { kind: "tools_listed", at, serverId: "weather", toolCount: 2 },
+    { kind: "call_blocked", at, serverId: "weather", toolName: "get_forecast", reason: "hard_block chg_1" },
+    { kind: "approved", at, serverId: "notes", toolName: "read_note", changeId: "c", approvedBy: "alice@example.com" },
+  ];
+  it("filters by kind, server and text, case-insensitively", () => {
+    expect(filterEvents(log, {})).toEqual(log);
+    expect(filterEvents(log, { kind: "call_blocked" })).toEqual([log[1]]);
+    expect(filterEvents(log, { server: "notes" })).toEqual([log[2]]);
+    expect(filterEvents(log, { q: "  ALICE " })).toEqual([log[2]]);
+    expect(filterEvents(log, { q: "forecast", server: "notes" })).toEqual([]);
+  });
+});
+
+describe("toolMatches", () => {
+  it("matches name, server or a capability chip", () => {
+    const tool = { name: "get_forecast", serverId: "weather", capabilities: lock.servers.weather!.tools[0]!.capabilities };
+    expect(toolMatches(tool, "")).toBe(true);
+    expect(toolMatches(tool, "forecast")).toBe(true);
+    expect(toolMatches(tool, "weath")).toBe(true);
+    expect(toolMatches(tool, "zzz")).toBe(false);
   });
 });
