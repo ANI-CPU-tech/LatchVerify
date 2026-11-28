@@ -5,7 +5,7 @@ import { VERIFY_EXIT } from "../../src/commands/verify.js";
 import { VERIFY_EXIT_CODES } from "../../web/src/lib/ci.js";
 import {
   EVENT_KINDS,
-  clientsPollKey,
+  slowPollKey,
   visibleText,
   approvedToolCount,
   capabilityChips,
@@ -293,9 +293,9 @@ describe("visibleText", () => {
   });
 });
 
-describe("clientsPollKey", () => {
-  it("refreshes the client list every tenth poll: it re-reads every client's config", () => {
-    expect([0, 1, 9].map(clientsPollKey)).toEqual([0, 0, 0]);
-    expect([10, 19, 20].map(clientsPollKey)).toEqual([1, 1, 2]);
+describe("slowPollKey", () => {
+  it("changes every tenth poll, for the costly reads (clients, git, settings)", () => {
+    expect([0, 1, 9].map(slowPollKey)).toEqual([0, 0, 0]);
+    expect([10, 19, 20].map(slowPollKey)).toEqual([1, 1, 2]);
   });
 });

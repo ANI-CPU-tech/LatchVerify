@@ -59,10 +59,12 @@ export function visibleText(text: string): string {
 }
 
 /**
- * The poll key for GET /api/clients, which changes on every tenth poll: that call re-reads and
- * parses every client's config, ~/.claude.json included, which can be large.
+ * A poll key that changes on every tenth poll, for data that is costly to read and rarely changes
+ * outside a decision (which reloads everything): GET /api/clients parses every client's config,
+ * ~/.claude.json included; GET /api/lockfile/git runs four git commands; settings change only
+ * from Settings, which reloads.
  */
-export const clientsPollKey = (pollKey: number): number => Math.floor(pollKey / 10);
+export const slowPollKey = (pollKey: number): number => Math.floor(pollKey / 10);
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 

@@ -202,7 +202,6 @@ function shoreAt(x: number): number {
 export function landscape(time: ArtTime = "day", extra: ArtExtra | null = null): PixelArt {
   const night = time === "night";
   const grids = new Map<ArtLayer, Grid>();
-  /** A setter that paints into one layer. */
   const on: Painter = (name) => {
     if (!grids.has(name)) grids.set(name, new Array(WIDTH * HEIGHT).fill(null));
     const grid = grids.get(name)!;

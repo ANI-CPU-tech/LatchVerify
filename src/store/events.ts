@@ -107,6 +107,37 @@ export async function readEvents(stateDir: string, limit?: number): Promise<Latc
   return limit === undefined ? events : events.slice(events.length - limit);
 }
 
+/** Size and mtime of both log files: changes whenever an event is appended or the log rotates. */
+async function logStamp(stateDir: string): Promise<string> {
+  const parts = await Promise.all(
+    [ROTATED_EVENTS_FILE, EVENTS_FILE].map((file) =>
+      stat(join(stateDir, file)).then(
+        (info) => `${info.size}:${info.mtimeMs}`,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "-";
+          throw error;
+        },
+      ),
+    ),
+  );
+  return parts.join("|");
+}
+
+/**
+ * readEvents for one state directory, reusing the last result while neither log file changed.
+ * The review UI polls the log every few seconds, and reading it parses up to 10 MB of lines.
+ */
+export function cachedEventReader(stateDir: string): (limit?: number) => Promise<LatchEvent[]> {
+  let last: { stamp: string; limit: number | undefined; events: LatchEvent[] } | undefined;
+  return async (limit) => {
+    const stamp = await logStamp(stateDir);
+    if (last && last.stamp === stamp && last.limit === limit) return last.events;
+    const events = await readEvents(stateDir, limit);
+    last = { stamp, limit, events };
+    return events;
+  };
+}
+
 /** One log line as a validated event, or null when it is blank, not JSON, or not a LatchEvent. */
 function parseEvent(line: string): LatchEvent | null {
   if (line.trim() === "") return null;

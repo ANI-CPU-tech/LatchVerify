@@ -8,6 +8,24 @@ last one stopped. Update the tables when a pass lands.
 | Pass | Release | Scope | Result |
 |---|---|---|---|
 | 1 | v0.2.3 (`9a24292`) | `src/commands`, `src/daemon`, `src/update`, `web/src/lib`: about 4,600 of 16,700 lines (27%) | 69 lines removed, no behavior change |
+| 2 | v0.2.4 | `web/src/components`, `web/src/pages`, `web/src/art`, `src/desktop`; knip's export list | Few comments to cut (see below); 10 exports made internal; three polling costs removed |
+
+### What pass 2 did
+
+- Read every comment in the pass 2 folders. Almost all say why (security in `src/desktop`, motion
+  and layout quirks in the web components), so they stay. Removed: a stale reference to another
+  project ("as GitPilot does them", `desktop/updates.ts`), a garbled sentence in
+  `desktop/launch.ts`, and comments that restated a name.
+- Un-exported every knip candidate listed under Tools: none is used outside its file. (`ApiError` in
+  `ui/routes.ts` is not the one in `web/src/lib/api.ts`, which stays exported.)
+- Efficiency, measured by reading the code, not profiled:
+  - `GET /api/events` read and validated the whole log (up to 10 MB over two files) on every
+    3 s poll. `cachedEventReader` (`store/events.ts`) reuses the last result while both files'
+    size and mtime are unchanged.
+  - The UI polled git status (four git processes) and settings every 3 s. They now use
+    `slowPollKey` (every 30 s) like the client list; a decision or Refresh reloads them at once.
+  - `PixelLandscape.tsx` regenerated the landscape and its path strings on every theme change.
+    Scenes are now cached per time and extra at module level, and paths are built with `join`.
 
 Measured at the end of pass 1: 16,686 lines in `src/` and `web/src`, 2,955 of them comment lines
 (18%).
@@ -83,8 +101,8 @@ EOF
 
 Unused exports: `npx -y knip@5 --include exports,types`. Ignore its "unused files" list (it does
 not know the app's entry points), and check each export with `grep -rlw <name> src web/src tests
-packaging` before un-exporting it: tests and packaging scripts count as users. Candidates it
-listed after pass 1, not yet checked: `valueAt`, `PATH_LAUNCH`, `LATCH_ENTRY_ENV`
+packaging` before un-exporting it: tests and packaging scripts count as users. The candidates it
+listed after pass 1, all un-exported in pass 2: `valueAt`, `PATH_LAUNCH`, `LATCH_ENTRY_ENV`
 (`config/clients.ts`), `DEFAULT_CAPTURE_TIMEOUT_MS` (`proxy/capture.ts`),
 `DEFAULT_HOLD_TIMEOUT_MS`, `EXIT_GRACE_MS` (`proxy/index.ts`), `MAX_SETTINGS_BYTES`, `ApiError`
 (`ui/routes.ts`), `UPDATE_URL`, `PACKAGE_NAMES` (`update/index.ts`). Knip also flags

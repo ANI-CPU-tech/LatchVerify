@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 - Unreleased
+
+### Changed
+- **The review UI does less work while it is open.** The event log is read again only when it changed, instead of every 3 seconds (it can hold 10 MB). Git status and settings are checked every 30 seconds instead of every 3, the way the MCP client list already was; a decision or Refresh still updates everything at once. Switching themes back to one already shown no longer redraws its landscape.
+- **Leaner source**: stale and redundant comments in the desktop app and web UI were removed, and constants used in one file are no longer exported. No change in behavior.
+
 ## 0.2.3 - 2026-11-05
 
 ### Changed

@@ -51,10 +51,10 @@ export interface ProxyOptions {
 }
 
 /** Default for ProxyOptions.holdTimeoutMs. */
-export const DEFAULT_HOLD_TIMEOUT_MS = 10_000;
+const DEFAULT_HOLD_TIMEOUT_MS = 10_000;
 
 /** Default for ProxyOptions.exitGraceMs. */
-export const EXIT_GRACE_MS = 5_000;
+const EXIT_GRACE_MS = 5_000;
 
 /** Signals passed on to the real server. The proxy itself exits when the server does. */
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

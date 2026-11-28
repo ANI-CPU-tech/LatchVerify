@@ -2,7 +2,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EVENTS_FILE, ROTATED_EVENTS_FILE, appendEvent, readEvents, type LatchEvent } from "../../src/store/events.js";
+import { EVENTS_FILE, ROTATED_EVENTS_FILE, appendEvent, cachedEventReader, readEvents, type LatchEvent } from "../../src/store/events.js";
 
 const at = "2026-10-21T09:00:00.000Z";
 
@@ -228,5 +228,33 @@ describe("log rotation", () => {
     // A second rotation would have replaced events.1.jsonl and lost the first five.
     expect(counts.slice(0, 5)).toEqual([0, 1, 2, 3, 4]);
     expect(counts.slice(5).sort()).toEqual([100, 101, 102]);
+  });
+});
+
+describe("cachedEventReader", () => {
+  it("reuses the last read until a log file changes", async () => {
+    const read = cachedEventReader(dir);
+    expect(await read(10)).toEqual([]);
+    await appendEvent(dir, allKinds[0]!);
+    const first = await read(10);
+    expect(first).toEqual([allKinds[0]]);
+    expect(await read(10)).toBe(first);
+    await appendEvent(dir, allKinds[1]!);
+    expect(await read(10)).toEqual([allKinds[0], allKinds[1]]);
+  });
+
+  it("reads again for another limit", async () => {
+    for (const event of allKinds) await appendEvent(dir, event);
+    const read = cachedEventReader(dir);
+    expect(await read(2)).toEqual(allKinds.slice(-2));
+    expect(await read(3)).toEqual(allKinds.slice(-3));
+  });
+
+  it("sees a rotation", async () => {
+    await appendEvent(dir, allKinds[0]!);
+    const read = cachedEventReader(dir);
+    expect(await read(10)).toEqual([allKinds[0]]);
+    await appendEvent(dir, allKinds[1]!, { maxBytes: 1 });
+    expect(await read(10)).toEqual([allKinds[0], allKinds[1]]);
   });
 });

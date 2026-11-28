@@ -9,7 +9,7 @@ import { addPreset, demoRoot, findPreset, presetStates, removePreset } from "../
 import { DEFAULT_SETTINGS, SettingsPatchSchema, SimulationRequestSchema, type LockFile, type PendingChange } from "../schema/index.js";
 import { readSettings, settingsPath, updateSettings } from "../store/settings.js";
 import { clientsReport } from "./clients.js";
-import { appendEvent, readEvents, type LatchEvent } from "../store/events.js";
+import { appendEvent, cachedEventReader, type LatchEvent } from "../store/events.js";
 import { LockTamperedError, applyApproval, findRecord, readLockfile, writeLockfile } from "../store/lockfile.js";
 import { dequeue, readPending, reviewOrder, updatePending } from "../store/pending.js";
 import { addRejection, readRejected, writeRejected } from "../store/rejected.js";
@@ -37,7 +37,7 @@ export interface RouteDeps {
 }
 
 /** Largest PUT /api/settings body. */
-export const MAX_SETTINGS_BYTES = 16 * 1024;
+const MAX_SETTINGS_BYTES = 16 * 1024;
 
 /** Largest POST /api/simulate body: two tool lists, far more than any real server serves. */
 export const MAX_SIMULATION_BYTES = 1024 * 1024;
@@ -47,7 +47,7 @@ export const DEFAULT_EVENT_LIMIT = 100;
 export const MAX_EVENT_LIMIT = 1_000;
 
 /** An error with the HTTP status the client should see. Anything else becomes a 500. */
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(
     readonly status: ContentfulStatusCode,
     message: string,
@@ -210,7 +210,8 @@ export function createRoutes(deps: RouteDeps): Hono {
   app.get("/api/info", async (c) => c.json({ version: VERSION, dev: await devOn(), devLocked }));
 
   // The newest events, oldest first. ?limit= defaults to DEFAULT_EVENT_LIMIT. Returns LatchEvent[].
-  app.get("/api/events", async (c) => c.json(await readEvents(deps.stateDir, eventLimit(c.req.query("limit")))));
+  const readEvents = cachedEventReader(deps.stateDir);
+  app.get("/api/events", async (c) => c.json(await readEvents(eventLimit(c.req.query("limit")))));
 
   // The approved state in latch.lock. Returns LockFile.
   app.get("/api/lockfile", async (c) => c.json(await readLockfile(deps.lockfilePath)));

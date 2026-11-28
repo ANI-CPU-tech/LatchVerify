@@ -7,7 +7,6 @@ import { VERSION } from "../version.js";
 
 /** What the Settings page shows about updates (the window's bridge, preload.cts). */
 export interface UpdateStatus {
-  /** The running version. */
   current: string;
   /** False in a source checkout, which neither updates nor uninstalls itself. */
   installed: boolean;
@@ -43,7 +42,7 @@ const FIRST_CHECK_MS = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Updates as GitPilot does them: a check 10 s after start and then daily (unless settings turn it
+ * Updates: a check 10 s after start and then daily (unless settings turn it
  * off), a notification when a release is out, and a dialog with its notes and Install now. Nothing
  * is downloaded before that click; the file is installed only once its sha256 matches the signed
  * manifest. Automatic check errors are only logged; a check the user asked for shows them.

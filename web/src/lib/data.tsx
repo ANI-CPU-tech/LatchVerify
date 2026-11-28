@@ -13,7 +13,7 @@ import {
   type LockfileGitStatus,
   type ReviewItem,
 } from "./api";
-import { clientsPollKey } from "./format";
+import { slowPollKey } from "./format";
 
 /**
  * One API resource. While a reload runs, the last data (or error) stays on screen and
@@ -87,9 +87,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const pending = useResource(fetchPending, reloadKey, pollKey);
   const lockfile = useResource(fetchLockfile, reloadKey, pollKey);
   const events = useResource((signal) => fetchEvents(undefined, signal), reloadKey, pollKey);
-  const git = useResource(fetchLockfileGit, reloadKey, pollKey);
-  const clients = useResource(fetchClients, reloadKey, clientsPollKey(pollKey));
-  const settings = useResource(fetchSettings, reloadKey, pollKey);
+  const git = useResource(fetchLockfileGit, reloadKey, slowPollKey(pollKey));
+  const clients = useResource(fetchClients, reloadKey, slowPollKey(pollKey));
+  const settings = useResource(fetchSettings, reloadKey, slowPollKey(pollKey));
   const info = useResource(fetchInfo, reloadKey, 0);
   const reload = useCallback(() => setReloadKey((n) => n + 1), []);
 

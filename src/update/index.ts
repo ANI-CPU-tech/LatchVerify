@@ -14,7 +14,7 @@ import { INSTALL_KINDS, ManifestSchema, PLATFORM_KEYS, isNewer, signedMessage, t
 export * from "./manifest.js";
 
 /** Where releases publish latest.json. */
-export const UPDATE_URL = "https://github.com/ANI-CPU-tech/LatchVerify/releases/latest/download/latest.json";
+const UPDATE_URL = "https://github.com/ANI-CPU-tech/LatchVerify/releases/latest/download/latest.json";
 /** The marker each installer writes next to the app: its install kind. */
 export const INSTALL_KIND_FILE = "install-kind";
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -152,7 +152,7 @@ export function installCommand(kind: InstallKind, file: string, root: string): {
 }
 
 /** The package names the Linux packages install under (packaging/debian/control.in, packaging/arch/PKGBUILD). */
-export const PACKAGE_NAMES = { deb: "latchverify", pacman: "latchverify-bin" } as const;
+const PACKAGE_NAMES = { deb: "latchverify", pacman: "latchverify-bin" } as const;
 
 /**
  * How each install kind removes LatchVerify: its own uninstaller, which first gives every MCP

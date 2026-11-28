@@ -12,10 +12,7 @@ export function appPidPath(): string {
   return join(dirname(userLockfilePath()), "app.pid");
 }
 
-/**
- * True when the pid in `path` is a live process.
- * shortcut: a reused pid reads as running and the app is not started, until the next login.
- */
+/** True when the pid in `path` is a live process. A reused pid reads as running until the next login. */
 export function appRunning(path: string = appPidPath()): boolean {
   try {
     const pid = Number(readFileSync(path, "utf8").trim());
