@@ -10,7 +10,7 @@
  *
  * Usage: pnpm -s exec tsx packaging/build-desktop.ts <stage-dir> [linux|win32] [x64|arm64]
  */
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultSanitizePackageJson, packager } from "@electron/packager";
@@ -21,6 +21,22 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 export const DESKTOP_MAIN = "dist/desktop/main.js";
 /** The app's executable name, without .exe; the installers and the autostart entries use it. */
 export const DESKTOP_EXECUTABLE = "latchverify-desktop";
+
+/**
+ * Chromium UI locales kept in <desktop>/locales. The window is English only, and Chromium falls back
+ * to en-US for any other system locale, so the other ~50 .pak files (tens of MB) are dead weight.
+ */
+export const KEPT_LOCALES = ["en-US"] as const;
+
+/** Removes every locales/*.pak but KEPT_LOCALES from a built app; returns how many it removed. */
+export function pruneLocales(desktop: string, keep: readonly string[] = KEPT_LOCALES): number {
+  const dir = join(desktop, "locales");
+  if (!existsSync(dir)) return 0;
+  const files = readdirSync(dir).filter((file) => file.endsWith(".pak") && !keep.includes(file.slice(0, -".pak".length)));
+  if (!keep.every((locale) => existsSync(join(dir, `${locale}.pak`)))) throw new Error(`${dir} has no ${keep.join(", ")} locale to keep`);
+  for (const file of files) rmSync(join(dir, file));
+  return files.length;
+}
 
 /** Download failures worth another try: a GitHub 5xx or 429, a timeout, a dropped connection. */
 export function isTransientDownloadError(error: unknown): boolean {
@@ -73,6 +89,7 @@ export async function buildDesktop(stageDir: string, platform: "linux" | "win32"
   const desktop = join(stage, "desktop");
   rmSync(desktop, { recursive: true, force: true });
   renameSync(built, desktop);
+  pruneLocales(desktop);
   // packager builds in a private temp directory (0700); installed as root, users could not enter it.
   chmodSync(desktop, 0o755);
   rmSync(out, { recursive: true, force: true });

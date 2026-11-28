@@ -168,7 +168,7 @@ export function clientConfigPath(client: ClientId, platform: NodeJS.Platform = p
 }
 
 /** The value at `keys` inside `root`, or undefined when a key on the way is missing or not an object's. */
-export function valueAt(root: unknown, keys: readonly string[]): unknown {
+function valueAt(root: unknown, keys: readonly string[]): unknown {
   let value = root;
   for (const key of keys) {
     if (!isPlainObject(value) || !Object.hasOwn(value, key)) return undefined;
@@ -349,7 +349,7 @@ export interface ProxyLaunch {
 }
 
 /** `latch` looked up on the client's PATH. */
-export const PATH_LAUNCH: ProxyLaunch = { command: PROXY_COMMAND, args: [] };
+const PATH_LAUNCH: ProxyLaunch = { command: PROXY_COMMAND, args: [] };
 
 /**
  * Node options for every proxy a client starts through INSTALL_LAUNCH. A client keeps one proxy
@@ -525,7 +525,7 @@ function latchArgsStart(entry: Launchable): number | undefined {
 }
 
 /** Variables older versions of latch init put in a wrapped entry's env; relinking and unlinking remove exactly these. */
-export const LATCH_ENTRY_ENV = ["LATCH_LOCKFILE_PATH", "LATCH_STATE_DIR"] as const;
+const LATCH_ENTRY_ENV = ["LATCH_LOCKFILE_PATH", "LATCH_STATE_DIR"] as const;
 
 const isLatchEnv = (name: string) => (LATCH_ENTRY_ENV as readonly string[]).includes(name);
 

@@ -1,23 +1,34 @@
-import type { LatchEvent } from "@schema/index.js";
 import { Select } from "../components/Select";
-import { useState } from "react";
-import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass } from "../components/ui";
+import { useEffect, useState } from "react";
+import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass, inputClass } from "../components/ui";
 import { MAX_EVENTS } from "../lib/api";
 import { useData } from "../lib/data";
-import { EVENT_KINDS, dateTime, describeEvent, eventTitle, relativeTime } from "../lib/format";
+import { EVENT_KINDS, dateTime, describeEvent, eventTitle, filterEvents, relativeTime, type EventFilter } from "../lib/format";
+import type { Query } from "../lib/router";
+import { navigate } from "../lib/useRoute";
 
 const PAGE_SIZE = 100;
 
-/** .latch/events.jsonl, newest first, filterable by kind and server. */
-export function Audit() {
+/**
+ * .latch/events.jsonl, newest first, filterable by kind, server and text. The filters live in the
+ * route's query, so a refresh or a shared link keeps them.
+ */
+export function Audit({ query = {} }: { query?: Query }) {
   const { events, reload } = useData();
-  const [kind, setKind] = useState<LatchEvent["kind"] | "">("");
-  const [server, setServer] = useState("");
+  const filter: EventFilter = { kind: query.kind ?? "", server: query.server ?? "", q: query.q ?? "" };
+  const [text, setText] = useState(filter.q ?? "");
   const [shown, setShown] = useState(PAGE_SIZE);
+  // Follow the route when it changes from outside the box (Back, a link).
+  useEffect(() => setText(query.q ?? ""), [query.q]);
+  const update = (patch: EventFilter) => {
+    setShown(PAGE_SIZE);
+    navigate({ page: "audit", query: { ...filter, ...patch } as Query }, { replace: true });
+  };
 
   const log = events.status === "ready" ? events.data : [];
   const servers = [...new Set(log.map((event) => event.serverId))].sort();
-  const filtered = log.filter((event) => (kind === "" || event.kind === kind) && (server === "" || event.serverId === server)).reverse();
+  const filtered = filterEvents(log, filter).reverse();
+  const filtering = Boolean(filter.kind || filter.server || filter.q);
 
   return (
     <>
@@ -40,25 +51,38 @@ export function Audit() {
               </label>
               <Select
                 id="audit-kind"
-                value={kind}
+                value={filter.kind ?? ""}
                 options={[{ value: "", label: "All events" }, ...EVENT_KINDS.map((value) => ({ value, label: eventTitle(value) }))]}
-                onChange={(value) => {
-                  setKind(value as LatchEvent["kind"] | "");
-                  setShown(PAGE_SIZE);
-                }}
+                onChange={(value) => update({ kind: value })}
               />
               <label className="sr-only" htmlFor="audit-server">
                 Server
               </label>
               <Select
                 id="audit-server"
-                value={server}
+                value={filter.server ?? ""}
                 options={[{ value: "", label: "All servers" }, ...servers.map((id) => ({ value: id, label: id }))]}
-                onChange={(value) => {
-                  setServer(value);
-                  setShown(PAGE_SIZE);
+                onChange={(value) => update({ server: value })}
+              />
+              <label className="sr-only" htmlFor="audit-search">
+                Search events
+              </label>
+              <input
+                id="audit-search"
+                type="search"
+                placeholder="Search events"
+                className={`${inputClass} w-40`}
+                value={text}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  update({ q: event.target.value });
                 }}
               />
+              {filtering && (
+                <button type="button" className={buttonClass("ghost", "sm")} onClick={() => navigate({ page: "audit" }, { replace: true })}>
+                  Clear
+                </button>
+              )}
             </div>
           }
         >

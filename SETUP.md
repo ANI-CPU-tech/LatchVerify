@@ -15,6 +15,10 @@ Commands are written for bash or zsh; fish equivalents are noted where they diff
 | Installers (Windows, deb, Arch, tar.gz) | Build installers workflow, see `INSTALL.md` | built and smoke-tested in CI |
 | Add one server and pin its tools | `latch add <name> -- <command>` (`--dry-run`) | works |
 | Approve or reject queued changes | `latch review` (terminal) | works |
+| Approve every tier 0 and 1 change at once | `latch review --approve-safe` | works |
+| One-screen health check | `latch status` (`--json`) | works |
+| List and take back rejections | `latch rejected`, `latch rejected remove <id>` | works |
+| Drop a server you no longer use from latch.lock | `latch forget <server>` | works |
 | LatchVerify app (tray, window, notifications, login start) | `latchverify-desktop`, or `pnpm desktop` from a checkout | works on Linux; Windows built in CI only |
 | Signed updates | the app, or `latch update` (`--check`) | built; no release published yet |
 | Review UI on a local port | `latch review --ui`, or `pnpm ui` for development | works |

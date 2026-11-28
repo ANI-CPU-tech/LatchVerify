@@ -1,5 +1,24 @@
-import { useMemo } from "react";
-import { ART_COLORS, landscape, starrySky, type ArtExtra, type ArtTime, type PixelArt } from "./landscape";
+import { ART_COLORS, landscape, starrySky, type ArtColor, type ArtExtra, type ArtTime, type PixelArt } from "./landscape";
+
+type SvgArt = { width: number; height: number; layers: Array<{ name: string; paths: Array<[ArtColor, string]> }> };
+
+/** One path per color per layer, each run a 1px-high rectangle. */
+function toSvg(art: PixelArt): SvgArt {
+  const layers = art.layers.map((layer) => {
+    const d = new Map<ArtColor, string[]>(ART_COLORS.map((color) => [color, []]));
+    for (const run of layer.runs) d.get(run.color)!.push(`M${run.x} ${run.y}h${run.w}v1h${-run.w}z`);
+    return { name: layer.name, paths: [...d].filter(([, parts]) => parts.length > 0).map(([color, parts]): [ArtColor, string] => [color, parts.join("")]) };
+  });
+  return { width: art.width, height: art.height, layers };
+}
+
+/** Scenes already drawn: switching themes back and forth does not regenerate the art. */
+const scenes = new Map<string, SvgArt>();
+function scene(key: string, draw: () => PixelArt): SvgArt {
+  let art = scenes.get(key);
+  if (!art) scenes.set(key, (art = toSvg(draw())));
+  return art;
+}
 
 /**
  * Pixel art as inline SVG: one <g> per layer, classed .art-<layer> so index.css can animate it,
@@ -7,17 +26,7 @@ import { ART_COLORS, landscape, starrySky, type ArtExtra, type ArtTime, type Pix
  * Decorative: hidden from assistive tech and never clickable. Anchored at the bottom: shown
  * whole at its own aspect ratio, or, in a box of another shape, cropped.
  */
-function PixelSvg({ art, className }: { art: PixelArt; className: string }) {
-  const layers = useMemo(
-    () =>
-      art.layers.map((layer) => {
-        const d = new Map(ART_COLORS.map((color) => [color, ""]));
-        for (const run of layer.runs) d.set(run.color, `${d.get(run.color)}M${run.x} ${run.y}h${run.w}v1h${-run.w}z`);
-        return { name: layer.name, paths: [...d].filter(([, path]) => path !== "") };
-      }),
-    [art],
-  );
-
+function PixelSvg({ art, className }: { art: SvgArt; className: string }) {
   return (
     <svg
       viewBox={`0 0 ${art.width} ${art.height}`}
@@ -27,7 +36,7 @@ function PixelSvg({ art, className }: { art: PixelArt; className: string }) {
       focusable="false"
       className={`pointer-events-none select-none ${className}`}
     >
-      {layers.map(({ name, paths }) => (
+      {art.layers.map(({ name, paths }) => (
         <g key={name} className={`art-${name}`}>
           {paths.map(([color, d]) => (
             <path key={color} d={d} fill={`hsl(var(--art-${color}))`} />
@@ -39,12 +48,10 @@ function PixelSvg({ art, className }: { art: PixelArt; className: string }) {
 }
 
 export function PixelLandscape({ time = "day", extra = null, className = "" }: { time?: ArtTime; extra?: ArtExtra | null; className?: string }) {
-  const art = useMemo(() => landscape(time, extra), [time, extra]);
-  return <PixelSvg art={art} className={className} />;
+  return <PixelSvg art={scene(`${time}:${extra}`, () => landscape(time, extra))} className={className} />;
 }
 
 /** Stars for the sky above the night landscape; sized like it so the two line up. */
 export function StarrySky({ className = "" }: { className?: string }) {
-  const art = useMemo(() => starrySky(), []);
-  return <PixelSvg art={art} className={className} />;
+  return <PixelSvg art={scene("stars", starrySky)} className={className} />;
 }

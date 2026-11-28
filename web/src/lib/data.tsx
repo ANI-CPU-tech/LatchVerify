@@ -1,4 +1,4 @@
-import type { ClientsReport, LatchEvent, LockFile, Settings } from "@schema/index.js";
+import type { ClientsReport, LatchEvent, LockFile, Rejection, Settings } from "@schema/index.js";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ApiUnreachableError,
@@ -8,12 +8,13 @@ import {
   fetchLockfile,
   fetchLockfileGit,
   fetchPending,
+  fetchRejected,
   fetchSettings,
   type ApiInfo,
   type LockfileGitStatus,
   type ReviewItem,
 } from "./api";
-import { clientsPollKey } from "./format";
+import { slowPollKey } from "./format";
 
 /**
  * One API resource. While a reload runs, the last data (or error) stays on screen and
@@ -62,6 +63,8 @@ export interface AppData {
   clients: Resource<ClientsReport>;
   /** The user's settings. */
   settings: Resource<Settings>;
+  /** Rejected definitions, which proxies keep blocking. */
+  rejected: Resource<Rejection[]>;
   /** The API's version and mode. Fetched on load and on reload, not polled: it does not change. */
   info: Resource<ApiInfo>;
   /**
@@ -87,9 +90,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const pending = useResource(fetchPending, reloadKey, pollKey);
   const lockfile = useResource(fetchLockfile, reloadKey, pollKey);
   const events = useResource((signal) => fetchEvents(undefined, signal), reloadKey, pollKey);
-  const git = useResource(fetchLockfileGit, reloadKey, pollKey);
-  const clients = useResource(fetchClients, reloadKey, clientsPollKey(pollKey));
-  const settings = useResource(fetchSettings, reloadKey, pollKey);
+  const git = useResource(fetchLockfileGit, reloadKey, slowPollKey(pollKey));
+  const clients = useResource(fetchClients, reloadKey, slowPollKey(pollKey));
+  const settings = useResource(fetchSettings, reloadKey, slowPollKey(pollKey));
+  const rejected = useResource(fetchRejected, reloadKey, slowPollKey(pollKey));
   const info = useResource(fetchInfo, reloadKey, 0);
   const reload = useCallback(() => setReloadKey((n) => n + 1), []);
 
@@ -117,10 +121,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     git,
     clients,
     settings,
+    rejected,
     info,
     dev: info.status === "ready" && info.data.dev,
     reload,
-    busy: [pending, lockfile, events, git, clients, settings, info].some(isBusy),
+    busy: [pending, lockfile, events, git, clients, settings, rejected, info].some(isBusy),
     api,
   };
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

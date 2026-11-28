@@ -16,7 +16,7 @@ import {
 export const CAPTURE_PROTOCOL_VERSION = "2025-06-18";
 
 /** Default for CaptureOptions.timeoutMs: generous, since `npx` may download the server first. */
-export const DEFAULT_CAPTURE_TIMEOUT_MS = 60_000;
+const DEFAULT_CAPTURE_TIMEOUT_MS = 60_000;
 
 /** Pages of tools/list followed before giving up on a server that never stops paging. */
 export const MAX_CAPTURE_PAGES = 100;

@@ -2,13 +2,13 @@ import type { ClientReport } from "@schema/index.js";
 import { useState } from "react";
 import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, StatusDot, buttonClass } from "../components/ui";
 import { ServerIcon } from "../components/icons";
-import { setClientConnected } from "../lib/api";
+import { forgetServer, setClientConnected } from "../lib/api";
 import { describeError, useData } from "../lib/data";
 import { clientAnswer, clientServerStatus, dateTime, relativeTime, serverSummaries, unclaimedServers, type ServerSummary } from "../lib/format";
 import { href } from "../lib/router";
 
 /** One server latch.lock knows, as a card: status, program, counts and links. */
-function ServerCard({ server }: { server: ServerSummary }) {
+function ServerCard({ server, onForgotten }: { server: ServerSummary; onForgotten?: () => void }) {
   return (
     <li key={server.id} className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card-glass backdrop-blur-sm p-4 shadow-card">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -40,7 +40,15 @@ function ServerCard({ server }: { server: ServerSummary }) {
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Blocked calls</dt>
-          <dd className={`font-mono ${server.blockedCalls > 0 ? "text-destructive" : ""}`}>{server.blockedCalls}</dd>
+          <dd className={`font-mono ${server.blockedCalls > 0 ? "text-destructive" : ""}`}>
+            {server.blockedCalls > 0 ? (
+              <a href={href({ page: "audit", query: { kind: "call_blocked", server: server.id } })} className="rounded-sm underline-offset-2 hover:underline">
+                {server.blockedCalls}
+              </a>
+            ) : (
+              server.blockedCalls
+            )}
+          </dd>
         </div>
       </dl>
       <p className="text-xs text-muted-foreground">
@@ -67,8 +75,46 @@ function ServerCard({ server }: { server: ServerSummary }) {
             View approved tools
           </a>
         )}
+        {server.pinned && onForgotten && <ForgetButton serverId={server.id} onForgotten={onForgotten} />}
       </div>
     </li>
+  );
+}
+
+/** Remove a server no client starts from latch.lock, after a second click to confirm. */
+function ForgetButton({ serverId, onForgotten }: { serverId: string; onForgotten: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const forget = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await forgetServer(serverId);
+      onForgotten();
+    } catch (failure) {
+      setError(describeError(failure));
+      setBusy(false);
+    }
+  };
+  if (!confirming) {
+    return (
+      <button type="button" className={`${buttonClass("ghost", "sm")} ml-auto`} onClick={() => setConfirming(true)}>
+        Forget
+      </button>
+    );
+  }
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+      <span>Remove {serverId} and its pins from latch.lock?</span>
+      <button type="button" className={buttonClass("danger", "sm")} disabled={busy} onClick={() => void forget()}>
+        {busy ? "Forgetting..." : "Forget"}
+      </button>
+      <button type="button" className={buttonClass("secondary", "sm")} disabled={busy} onClick={() => setConfirming(false)}>
+        Cancel
+      </button>
+      {error && <span role="alert" className="basis-full text-destructive">{error}</span>}
+    </div>
   );
 }
 
@@ -230,7 +276,7 @@ export function Servers() {
           <p className="text-sm text-muted-foreground">Pinned in latch.lock, but no MCP client on this machine starts them.</p>
           <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {others.map((server) => (
-              <ServerCard key={server.id} server={server} />
+              <ServerCard key={server.id} server={server} onForgotten={reload} />
             ))}
           </ul>
         </>

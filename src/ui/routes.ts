@@ -7,9 +7,10 @@ import { SUPPORTED_CLIENTS, type ClientId, type ProxyLaunch } from "../config/cl
 import { syncClients } from "../daemon/sync.js";
 import { addPreset, demoRoot, findPreset, presetStates, removePreset } from "../dev/presets.js";
 import { DEFAULT_SETTINGS, SettingsPatchSchema, SimulationRequestSchema, type LockFile, type PendingChange } from "../schema/index.js";
+import { approveLowRisk, forgetServer, unreject } from "../store/decisions.js";
 import { readSettings, settingsPath, updateSettings } from "../store/settings.js";
 import { clientsReport } from "./clients.js";
-import { appendEvent, readEvents, type LatchEvent } from "../store/events.js";
+import { appendEvent, cachedEventReader, type LatchEvent } from "../store/events.js";
 import { LockTamperedError, applyApproval, findRecord, readLockfile, writeLockfile } from "../store/lockfile.js";
 import { dequeue, readPending, reviewOrder, updatePending } from "../store/pending.js";
 import { addRejection, readRejected, writeRejected } from "../store/rejected.js";
@@ -37,7 +38,7 @@ export interface RouteDeps {
 }
 
 /** Largest PUT /api/settings body. */
-export const MAX_SETTINGS_BYTES = 16 * 1024;
+const MAX_SETTINGS_BYTES = 16 * 1024;
 
 /** Largest POST /api/simulate body: two tool lists, far more than any real server serves. */
 export const MAX_SIMULATION_BYTES = 1024 * 1024;
@@ -47,7 +48,7 @@ export const DEFAULT_EVENT_LIMIT = 100;
 export const MAX_EVENT_LIMIT = 1_000;
 
 /** An error with the HTTP status the client should see. Anything else becomes a 500. */
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(
     readonly status: ContentfulStatusCode,
     message: string,
@@ -204,13 +205,60 @@ export function createRoutes(deps: RouteDeps): Hono {
     return c.body(null, 204);
   });
 
+  // Approve every tier 0 and 1 change at once (no capability gained or loosened), in one
+  // latch.lock write; tier 2 and 3 stay for one-by-one review. Returns { approved, skipped }:
+  // skipped changes (server not in latch.lock) stay queued.
+  app.post("/api/pending/approve-safe", async (c) => {
+    const at = now();
+    const { approved, skipped } = await approveLowRisk({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, reviewer, now: at });
+    for (const change of approved) {
+      await logEvent(deps.stateDir, {
+        kind: "approved",
+        at: at.toISOString(),
+        serverId: change.serverId,
+        toolName: change.toolName,
+        changeId: change.id,
+        approvedBy: reviewer,
+      });
+    }
+    return c.json({ approved: approved.length, skipped: skipped.length });
+  });
+
+  // The rejected definitions, which proxies keep blocking. Returns Rejection[], oldest first.
+  app.get("/api/rejected", async (c) => c.json(await readRejected(deps.stateDir)));
+
+  // Take back a rejection: proxies keep blocking the definition until they next see the server's
+  // tool list, which queues it for review again. 404 for an unknown change id. Returns 204.
+  app.post("/api/rejected/:changeId/remove", async (c) => {
+    const removed = await unreject(deps.stateDir, c.req.param("changeId"));
+    if (removed === undefined) throw new ApiError(404, `no rejection for change "${c.req.param("changeId")}"`);
+    await logEvent(deps.stateDir, {
+      kind: "unrejected",
+      at: now().toISOString(),
+      serverId: removed.serverId,
+      toolName: removed.toolName,
+      changeId: removed.changeId,
+      by: reviewer,
+    });
+    return c.body(null, 204);
+  });
+
+  // Remove a server from latch.lock with its pending changes and rejections; client configs are
+  // untouched. 404 when latch.lock has no such server. Returns { tools, pending, rejections }.
+  app.post("/api/servers/:id/forget", async (c) => {
+    const removed = await forgetServer({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, serverId: c.req.param("id") });
+    if (removed === undefined) throw new ApiError(404, `no server "${c.req.param("id")}" in latch.lock`);
+    return c.json(removed);
+  });
+
   // What is serving: the LatchVerify version, whether development mode is on (the UI shows the
   // Simulation and Dev Tools pages only then), and whether --dev or LATCH_DEV forces it on, so the
   // Settings switch cannot turn it off. Returns { version, dev, devLocked }.
   app.get("/api/info", async (c) => c.json({ version: VERSION, dev: await devOn(), devLocked }));
 
   // The newest events, oldest first. ?limit= defaults to DEFAULT_EVENT_LIMIT. Returns LatchEvent[].
-  app.get("/api/events", async (c) => c.json(await readEvents(deps.stateDir, eventLimit(c.req.query("limit")))));
+  const readEvents = cachedEventReader(deps.stateDir);
+  app.get("/api/events", async (c) => c.json(await readEvents(eventLimit(c.req.query("limit")))));
 
   // The approved state in latch.lock. Returns LockFile.
   app.get("/api/lockfile", async (c) => c.json(await readLockfile(deps.lockfilePath)));

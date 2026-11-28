@@ -8,10 +8,12 @@ import {
   LatchEventSchema,
   LockFileSchema,
   PendingChangeSchema,
+  RejectionSchema,
   SimulationResultSchema,
   type LatchEvent,
   type LockFile,
   type PendingChange,
+  type Rejection,
   type SimulationRequest,
   type SimulationResult,
 } from "@schema/index.js";
@@ -238,6 +240,30 @@ export async function approveChange(id: string): Promise<void> {
 /** Rejects a change. Resolves once it is dequeued; the tool stays blocked. */
 export async function rejectChange(id: string): Promise<void> {
   await write(id, "reject");
+}
+
+const LowRiskResultSchema = z.object({ approved: z.number().int().nonnegative(), skipped: z.number().int().nonnegative() });
+const ForgetResultSchema = z.object({ tools: z.number().int().nonnegative(), pending: z.number().int().nonnegative(), rejections: z.number().int().nonnegative() });
+const post = { method: "POST", headers: { [CLIENT_HEADER]: CLIENT_NAME } } as const;
+
+/** Approves every tier 0 and 1 change at once. Resolves with how many were approved and skipped. */
+export async function approveLowRisk(): Promise<z.infer<typeof LowRiskResultSchema>> {
+  return getJson("/api/pending/approve-safe", LowRiskResultSchema, "approval result", undefined, post);
+}
+
+/** The rejected definitions, oldest first (GET /api/rejected). */
+export async function fetchRejected(signal?: AbortSignal): Promise<Rejection[]> {
+  return getJson("/api/rejected", z.array(RejectionSchema), "rejection list", signal);
+}
+
+/** Takes back the rejection of change `changeId`; the definition is queued again when next seen. */
+export async function unrejectChange(changeId: string): Promise<void> {
+  await call(`/api/rejected/${encodeURIComponent(changeId)}/remove`, post);
+}
+
+/** Removes a server from latch.lock with its pending changes and rejections. */
+export async function forgetServer(serverId: string): Promise<z.infer<typeof ForgetResultSchema>> {
+  return getJson(`/api/servers/${encodeURIComponent(serverId)}/forget`, ForgetResultSchema, "forget result", undefined, post);
 }
 
 /**

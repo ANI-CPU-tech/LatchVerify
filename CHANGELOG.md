@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4 - 2026-11-28
+
+### Added
+- **`latch status`**: one screen on `latch.lock` and whether LatchVerify wrote it, the review queue by tier, rejections, each MCP client and how many of its servers are protected, and whether the app runs. `--json` for scripts.
+- **Approve every low-risk change at once**: `latch review --approve-safe`, or **Approve all** on the Review Queue, approves the tier 0 and 1 changes (no capability gained or loosened). Tier 2 and 3 changes are still reviewed one by one.
+- **Take back a rejection**: `latch rejected` lists rejected definitions, `latch rejected remove <change id>` takes one back, and the Review Queue has a **Rejected** panel with **Take back**. The definition is queued for review again once its server lists it; until then its calls stay blocked. The Audit Log records who did it.
+- **`latch forget <server>`** removes a server you no longer use from `latch.lock`, with its pending changes and rejections. The MCP Servers page offers **Forget** on servers that no client on this machine starts.
+- **Search the Audit Log** by text, beside the event and server filters. **Approved Tools** search also matches servers and capabilities. Both pages keep their filters in the address, so a refresh or a shared link keeps them, and a server's blocked-call count links to its blocked calls.
+
+### Changed
+- **Smaller downloads**: the app keeps only Chromium's English locale file. The window is English only, and Chromium falls back to that file for every other language.
+- **The review UI does less work while it is open.** The event log is read again only when it changed, instead of every 3 seconds (it can hold 10 MB). Git status and settings are checked every 30 seconds instead of every 3, the way the MCP client list already was; a decision or Refresh still updates everything at once. Switching themes back to one already shown no longer redraws its landscape.
+- **Leaner source**: stale and redundant comments in the desktop app and web UI were removed, and constants used in one file are no longer exported. No change in behavior.
+
 ## 0.2.3 - 2026-11-05
 
 ### Changed

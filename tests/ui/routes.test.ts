@@ -424,3 +424,55 @@ describe("POST /api/simulate", () => {
     expect(response.status).toBe(413);
   });
 });
+
+describe("POST /api/pending/approve-safe", () => {
+  it("approves tier 0 and 1 changes, logs each, and leaves tier 2 and 3 queued", async () => {
+    await writePending(deps.stateDir, [
+      await pendingChange("chg_a", "get_forecast", 0, "2026-10-23T09:00:00.000Z"),
+      await pendingChange("chg_b", "get_alerts", 2, "2026-10-23T09:05:00.000Z"),
+    ]);
+    const response = await post("/api/pending/approve-safe");
+    expect(response.status).toBe(200);
+    expect(await json(response)).toEqual({ approved: 1, skipped: 0 });
+    expect((await readPending(deps.stateDir)).map((c) => c.id)).toEqual(["chg_b"]);
+    expect(findRecord(await readLockfile(deps.lockfilePath), "weather", "get_forecast")?.hashes.composite).toBe(HASH);
+    expect((await readEvents(deps.stateDir)).map((e) => e.kind)).toEqual(["approved"]);
+  });
+
+  it("needs the client header like every write", async () => {
+    expect((await request("/api/pending/approve-safe", { method: "POST" })).status).toBe(403);
+  });
+});
+
+describe("rejections", () => {
+  it("lists rejections and takes one back, logging who did", async () => {
+    await writePending(deps.stateDir, [await pendingChange("chg_r", "get_forecast", 3, "2026-10-23T09:00:00.000Z")]);
+    expect((await post("/api/pending/chg_r/reject")).status).toBe(204);
+    expect(((await json(await request("/api/rejected"))) as Array<{ changeId: string }>).map((r) => r.changeId)).toEqual(["chg_r"]);
+
+    expect((await post("/api/rejected/chg_r/remove")).status).toBe(204);
+    expect(await readRejected(deps.stateDir)).toEqual([]);
+    expect((await readEvents(deps.stateDir)).at(-1)).toEqual({
+      kind: "unrejected",
+      at: NOW.toISOString(),
+      serverId: "weather",
+      toolName: "get_forecast",
+      changeId: "chg_r",
+      by: "alice@example.com",
+    });
+  });
+
+  it("404s an unknown change id", async () => {
+    expect((await post("/api/rejected/chg_nope/remove")).status).toBe(404);
+  });
+});
+
+describe("POST /api/servers/:id/forget", () => {
+  it("removes the server from latch.lock and 404s the second time", async () => {
+    const response = await post("/api/servers/weather/forget");
+    expect(response.status).toBe(200);
+    expect(await json(response)).toMatchObject({ pending: 0, rejections: 0 });
+    expect((await readLockfile(deps.lockfilePath)).servers.weather).toBeUndefined();
+    expect((await post("/api/servers/weather/forget")).status).toBe(404);
+  });
+});

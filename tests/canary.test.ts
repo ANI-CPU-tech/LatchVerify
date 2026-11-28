@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runInit } from "../src/commands/init.js";
 import { runSetup, runUnlink } from "../src/commands/setup.js";
+import { runStatus } from "../src/commands/status.js";
 import { runVerify } from "../src/commands/verify.js";
 import { runWatch } from "../src/commands/watch.js";
 import { clientConfigPath, type ClientId } from "../src/config/clients.js";
@@ -124,9 +125,11 @@ describe.skipIf(process.platform === "win32")("the canary key", { timeout: 60_00
     // verify's verdict does not matter here (servers that never ran have nothing pinned): what it prints does.
     await runVerify({ lockfilePath, json: false, configs, output: sink() });
     await runVerify({ lockfilePath, json: true, configs, output: sink() });
+    await runStatus({ lockfilePath, stateDir, output: sink() });
+    await runStatus({ lockfilePath, stateDir, json: true, output: sink() });
 
     const app = createRoutes({ lockfilePath, stateDir, reviewer: "canary@example.com" });
-    for (const path of ["/api/info", "/api/lockfile", "/api/pending", "/api/events?limit=1000", "/api/lockfile/git", "/api/clients", "/api/settings"]) {
+    for (const path of ["/api/info", "/api/lockfile", "/api/pending", "/api/events?limit=1000", "/api/lockfile/git", "/api/clients", "/api/settings", "/api/rejected"]) {
       output += await (await app.request(`http://127.0.0.1${path}`, { headers: { [CLIENT_HEADER]: "test" } })).text();
     }
 

@@ -1,15 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRightIcon } from "../components/icons";
 import { Select } from "../components/Select";
 import { Badge, EmptyState, ErrorState, JsonView, LoadingState, PageHeader, Panel, inputClass } from "../components/ui";
 import { useData } from "../lib/data";
-import { capabilityChips, dateTime, isHighReach, relativeTime } from "../lib/format";
+import { capabilityChips, dateTime, isHighReach, relativeTime, toolMatches } from "../lib/format";
+import type { Query } from "../lib/router";
 import { navigate } from "../lib/useRoute";
 
-/** Every tool pinned in latch.lock, filterable by server and name. Each row expands to its record. */
-export function Tools({ server }: { server: string | null }) {
+/**
+ * Every tool pinned in latch.lock, filterable by server and by text (name, server or capability),
+ * both kept in the route. Each row expands to its record.
+ */
+export function Tools({ server, query = {} }: { server: string | null; query?: Query }) {
   const { lockfile, reload } = useData();
-  const [query, setQuery] = useState("");
+  const [text, setText] = useState(query.q ?? "");
+  // Follow the route when it changes from outside the box (Back, a link).
+  useEffect(() => setText(query.q ?? ""), [query.q]);
   // Rows whose details are open. Details render only while open, so their rise plays on every open
   // (a closed <details> keeps its content in the DOM) and closed rows do not each build a JsonView.
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -23,12 +29,12 @@ export function Tools({ server }: { server: string | null }) {
 
   const lock = lockfile.status === "ready" ? lockfile.data : null;
   const serverIds = lock ? Object.keys(lock.servers).sort() : [];
-  const needle = query.trim().toLowerCase();
+  const needle = (query.q ?? "").trim().toLowerCase();
   const tools = lock
     ? serverIds
         .filter((id) => server === null || id === server)
         .flatMap((id) => lock.servers[id]!.tools)
-        .filter((tool) => needle === "" || tool.name.toLowerCase().includes(needle))
+        .filter((tool) => toolMatches(tool, needle))
         .sort((a, b) => a.serverId.localeCompare(b.serverId) || a.name.localeCompare(b.name))
     : [];
 
@@ -55,7 +61,7 @@ export function Tools({ server }: { server: string | null }) {
                 id="tool-server"
                 value={server ?? ""}
                 options={[{ value: "", label: "All servers" }, ...serverIds.map((id) => ({ value: id, label: id }))]}
-                onChange={(value) => navigate({ page: "tools", server: value || null })}
+                onChange={(value) => navigate({ page: "tools", server: value || null, query: { q: query.q ?? "" } })}
               />
               <label className="sr-only" htmlFor="tool-search">
                 Search tools
@@ -63,10 +69,13 @@ export function Tools({ server }: { server: string | null }) {
               <input
                 id="tool-search"
                 type="search"
-                placeholder="Search tools"
-                className={`${inputClass} w-40`}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name or capability"
+                className={`${inputClass} w-44`}
+                value={text}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  navigate({ page: "tools", server, query: { q: event.target.value } }, { replace: true });
+                }}
               />
             </div>
           }
@@ -74,7 +83,7 @@ export function Tools({ server }: { server: string | null }) {
           {server !== null && !serverIds.includes(server) && <EmptyState title={`No server "${server}" in latch.lock`} />}
           {tools.length === 0 && (server === null || serverIds.includes(server)) && (
             <EmptyState title={needle ? "No tools match" : "No tools pinned"}>
-              {needle ? "Try another name." : <>Run <code className="font-mono">latch init</code> to pin your servers' tools.</>}
+              {needle ? "Try another name or capability." : <>Run <code className="font-mono">latch init</code> to pin your servers' tools.</>}
             </EmptyState>
           )}
           <ul className="divide-y">

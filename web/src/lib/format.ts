@@ -59,12 +59,20 @@ export function visibleText(text: string): string {
 }
 
 /**
- * The poll key for GET /api/clients, which changes on every tenth poll: that call re-reads and
- * parses every client's config, ~/.claude.json included, which can be large.
+ * A poll key that changes on every tenth poll, for data that is costly to read and rarely changes
+ * outside a decision (which reloads everything): GET /api/clients parses every client's config,
+ * ~/.claude.json included; GET /api/lockfile/git runs four git commands; settings change only
+ * from Settings, which reloads; rejections only through a decision.
  */
-export const clientsPollKey = (pollKey: number): number => Math.floor(pollKey / 10);
+export const slowPollKey = (pollKey: number): number => Math.floor(pollKey / 10);
 
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * The tier 0 and 1 changes, which "Approve all low-risk" offers to approve. Display only: the API
+ * picks the changes itself (isAutoPass in src/analyze/tiers.ts).
+ */
+export const lowRiskChanges = <T extends { tier: number }>(changes: readonly T[]): T[] => changes.filter((change) => change.tier <= 1);
 
 /**
  * A one-paragraph explanation of a pending change for the reviewer, and the tone to show it in.
@@ -182,6 +190,7 @@ const EVENT_TITLES: Record<LatchEvent["kind"], string> = {
   call_blocked: "Call blocked",
   approved: "Change approved",
   rejected: "Change rejected",
+  unrejected: "Rejection taken back",
   lock_tampered: "latch.lock changed outside LatchVerify",
   lock_unrecorded: "latch.lock has no integrity record",
 };
@@ -213,6 +222,8 @@ export function describeEvent(event: LatchEvent): { title: string; subject: stri
       return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `Approved by ${event.approvedBy}`, tone: "success" };
     case "rejected":
       return { title, subject: `${event.serverId} / ${event.toolName}`, detail: "Rejected; the tool stays blocked", tone: "neutral" };
+    case "unrejected":
+      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `By ${event.by}; queued for review again when the server next lists it`, tone: "warning" };
     case "lock_tampered":
       return {
         title,
@@ -366,4 +377,30 @@ export function clientServerStatus(server: ClientServerState, answer: ClientRepo
 export function unclaimedServers(summaries: readonly ServerSummary[], report: ClientsReport | null): ServerSummary[] {
   const claimed = new Set(report?.clients.flatMap((client) => client.servers.map((server) => server.id)) ?? []);
   return summaries.filter((summary) => !claimed.has(summary.id));
+}
+
+/** The Audit page's filters, as kept in its route query. Empty means "any". */
+export interface EventFilter {
+  kind?: string;
+  server?: string;
+  /** Text to find in an event's title, server, tool or detail, ignoring case. */
+  q?: string;
+}
+
+/** The events that pass `filter`, in log order. */
+export function filterEvents(log: readonly LatchEvent[], filter: EventFilter): LatchEvent[] {
+  const needle = filter.q?.trim().toLowerCase() ?? "";
+  return log.filter((event) => {
+    if (filter.kind && event.kind !== filter.kind) return false;
+    if (filter.server && event.serverId !== filter.server) return false;
+    if (needle === "") return true;
+    const text = describeEvent(event);
+    return `${text.title}\n${text.subject}\n${text.detail}`.toLowerCase().includes(needle);
+  });
+}
+
+/** True when `needle` (lowercase) is empty or found in a pinned tool's name, server or capabilities. */
+export function toolMatches(tool: { name: string; serverId: string; capabilities: CapabilitySet }, needle: string): boolean {
+  if (needle === "") return true;
+  return [tool.name, tool.serverId, ...capabilityChips(tool.capabilities)].some((text) => text.toLowerCase().includes(needle));
 }

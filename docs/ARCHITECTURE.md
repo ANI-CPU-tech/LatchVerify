@@ -121,7 +121,14 @@ proxy detects tier-2 change ─► .latch/pending.json ─► latch review (term
 Rejecting a change instead records its definition (server, tool and composite hash) in
 `.latch/rejected.json`. The proxy blocks calls to the tool, whatever the tier, for as long as
 the server serves that exact definition, and does not queue it again, even after a restart.
-Delete the entry from `rejected.json` to take a rejection back.
+`latch rejected` lists rejections; `latch rejected remove <change id>` (or **Take back** on the
+Review Queue) takes one back and logs an `unrejected` event. The definition is queued again the
+next time a proxy sees the server's tool list.
+
+`latch review --approve-safe` (or **Approve all** on the Review Queue) approves every tier 0 and 1
+change in one `latch.lock` write. `latch forget <server>` removes a server from `latch.lock` with
+its pending changes and rejections. All three live in `store/decisions.ts`, shared by the CLI and
+the review API, and run under the queue lock.
 
 `latch verify` runs the same capture → tier pipeline in CI against every server in
 `latch.lock` and exits non-zero on tier-2+ drift. See [LOCKFILE.md](LOCKFILE.md).
@@ -224,9 +231,9 @@ the same OS user as LatchVerify and can read and write the same files:
   notice, never its own text.
 - **The review queue.** Editing `pending.json` does not unblock a tier-2 or tier-3 change:
   the proxy re-derives every change from the server's own tool list, and a change it has
-  seen stays blocked in memory for the session. Deleting an entry from `rejected.json` takes
-  that rejection back, so the definition is queued again; a tier-2 or tier-3 one stays
-  blocked, a tier-0 or tier-1 one auto-passes as it would have without the rejection.
+  seen stays blocked in memory for the session. Taking a rejection back (`latch rejected remove`,
+  or deleting its entry from `rejected.json`) queues the definition again: a tier-2 or tier-3 one
+  stays blocked, a tier-0 or tier-1 one auto-passes as it would have without the rejection.
 
 What it cannot do:
 

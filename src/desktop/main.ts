@@ -1,8 +1,8 @@
 // The LatchVerify desktop app (Electron main process): the review UI in its own window, a tray
 // icon, the background watcher with native notifications, and start at login. It runs the same
 // review UI and watcher as `latch review --ui` and `latch watch`, in one process (the UI through its
-// own latchverify:// scheme, not a port); the proxies
-// stay plain Node processes started by the MCP clients.
+// own latchverify:// scheme, not a port); the proxies stay plain Node processes started by the MCP
+// clients.
 import { existsSync, rmSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
