@@ -13,6 +13,8 @@ export type LatchEvent =
   | { kind: "call_blocked"; at: string; serverId: string; toolName: string; reason: string }
   | { kind: "approved"; at: string; serverId: string; toolName: string; changeId: string; approvedBy: string }
   | { kind: "rejected"; at: string; serverId: string; toolName: string; changeId: string }
+  /** A reviewer took back the rejection of `changeId`; the definition is queued again when next seen. */
+  | { kind: "unrejected"; at: string; serverId: string; toolName: string; changeId: string; by: string }
   /** The proxy of `serverId` found `path` changed outside LatchVerify and kept the last version it trusted. */
   | { kind: "lock_tampered"; at: string; serverId: string; path: string }
   /** The proxy of `serverId` found `path` with no integrity record: new here, or its record was removed. */
@@ -43,6 +45,7 @@ export const LatchEventSchema = z.discriminatedUnion("kind", [
     approvedBy: z.string(),
   }),
   z.object({ kind: z.literal("rejected"), at, serverId: z.string(), toolName: z.string(), changeId: z.string() }),
+  z.object({ kind: z.literal("unrejected"), at, serverId: z.string(), toolName: z.string(), changeId: z.string(), by: z.string() }),
   z.object({ kind: z.literal("lock_tampered"), at, serverId: z.string(), path: z.string() }),
   z.object({ kind: z.literal("lock_unrecorded"), at, serverId: z.string(), path: z.string() }),
 ]);

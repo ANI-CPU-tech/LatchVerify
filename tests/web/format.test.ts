@@ -114,6 +114,7 @@ describe("describeEvent", () => {
     { kind: "rejected", at, serverId: "weather", toolName: "x", changeId: "c" },
     { kind: "lock_tampered", at, serverId: "weather", path: "/home/u/.config/latchverify/latch.lock" },
     { kind: "lock_unrecorded", at, serverId: "weather", path: "/home/u/project/latch.lock" },
+    { kind: "unrejected", at, serverId: "weather", toolName: "x", changeId: "c", by: "alice@example.com" },
   ];
 
   it("covers every event kind", () => {
@@ -131,6 +132,7 @@ describe("describeEvent", () => {
       detail: expect.stringContaining("latch lock accept"),
       tone: "destructive",
     });
+    expect(describeEvent(events[9]!)).toMatchObject({ title: "Rejection taken back", detail: expect.stringContaining("By alice@example.com"), tone: "warning" });
   });
 });
 

@@ -103,18 +103,43 @@ program
   .description("approve or reject pending tool changes")
   .option("--ui", "open the web review UI", false)
   .option("--port <port>", "web UI port (default: $LATCH_UI_PORT or 7777)", (v) => Number.parseInt(v, 10))
-  .action((opts: { ui: boolean; port?: number }) =>
+  .addOption(new Option("--approve-safe", "approve every tier 0 and 1 change (no capability gained) at once; tier 2 and 3 still need review").conflicts("ui"))
+  .action((opts: { ui: boolean; port?: number; approveSafe?: boolean }) =>
     run(async (env) =>
-      (await import("./commands/review.js")).runReview({
-        ...opts,
-        port: opts.port ?? env.uiPort,
-        // Only the built-in default may move to a free port; a port the user chose must not.
-        portFallback: opts.port === undefined && !process.env.LATCH_UI_PORT?.trim(),
-        dev: env.dev,
-        ...readingGlobals(),
-      }),
+      opts.approveSafe
+        ? (await import("./commands/decisions.js")).runApproveSafe(readingGlobals())
+        : (await import("./commands/review.js")).runReview({
+            ...opts,
+            port: opts.port ?? env.uiPort,
+            // Only the built-in default may move to a free port; a port the user chose must not.
+            portFallback: opts.port === undefined && !process.env.LATCH_UI_PORT?.trim(),
+            dev: env.dev,
+            ...readingGlobals(),
+          }),
     ),
   );
+
+const rejected = program
+  .command("rejected")
+  .description("list rejected tool definitions, which stay blocked, and take a rejection back")
+  .action(() => run(async () => (await import("./commands/decisions.js")).runRejectedList(readingGlobals())));
+rejected
+  .command("remove")
+  .description("take back a rejection; the definition is queued for review again when its server next lists it")
+  .argument("<change-id>", "the change id `latch rejected` shows")
+  .action((changeId: string) => run(async () => (await import("./commands/decisions.js")).runRejectedRemove({ ...readingGlobals(), changeId })));
+
+program
+  .command("forget")
+  .description("remove a server you no longer use from latch.lock, with its pending changes and rejections (client configs are not touched)")
+  .argument("<server>", "server id in latch.lock")
+  .action((serverId: string) => run(async () => (await import("./commands/decisions.js")).runForget({ ...readingGlobals(), serverId })));
+
+program
+  .command("status")
+  .description("one screen on latch.lock, its integrity, the review queue, rejections, your MCP clients and the app (exit 1 when latch.lock was changed outside LatchVerify)")
+  .option("--json", "machine-readable output", false)
+  .action((opts: { json: boolean }) => run(async () => (await import("./commands/status.js")).runStatus({ ...readingGlobals(), json: opts.json })));
 
 program
   .command("verify")

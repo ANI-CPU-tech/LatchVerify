@@ -7,6 +7,7 @@ import { SUPPORTED_CLIENTS, type ClientId, type ProxyLaunch } from "../config/cl
 import { syncClients } from "../daemon/sync.js";
 import { addPreset, demoRoot, findPreset, presetStates, removePreset } from "../dev/presets.js";
 import { DEFAULT_SETTINGS, SettingsPatchSchema, SimulationRequestSchema, type LockFile, type PendingChange } from "../schema/index.js";
+import { approveLowRisk, forgetServer, unreject } from "../store/decisions.js";
 import { readSettings, settingsPath, updateSettings } from "../store/settings.js";
 import { clientsReport } from "./clients.js";
 import { appendEvent, cachedEventReader, type LatchEvent } from "../store/events.js";
@@ -202,6 +203,52 @@ export function createRoutes(deps: RouteDeps): Hono {
       changeId: change.id,
     });
     return c.body(null, 204);
+  });
+
+  // Approve every tier 0 and 1 change at once (no capability gained or loosened), in one
+  // latch.lock write; tier 2 and 3 stay for one-by-one review. Returns { approved, skipped }:
+  // skipped changes (server not in latch.lock) stay queued.
+  app.post("/api/pending/approve-safe", async (c) => {
+    const at = now();
+    const { approved, skipped } = await approveLowRisk({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, reviewer, now: at });
+    for (const change of approved) {
+      await logEvent(deps.stateDir, {
+        kind: "approved",
+        at: at.toISOString(),
+        serverId: change.serverId,
+        toolName: change.toolName,
+        changeId: change.id,
+        approvedBy: reviewer,
+      });
+    }
+    return c.json({ approved: approved.length, skipped: skipped.length });
+  });
+
+  // The rejected definitions, which proxies keep blocking. Returns Rejection[], oldest first.
+  app.get("/api/rejected", async (c) => c.json(await readRejected(deps.stateDir)));
+
+  // Take back a rejection: proxies keep blocking the definition until they next see the server's
+  // tool list, which queues it for review again. 404 for an unknown change id. Returns 204.
+  app.post("/api/rejected/:changeId/remove", async (c) => {
+    const removed = await unreject(deps.stateDir, c.req.param("changeId"));
+    if (removed === undefined) throw new ApiError(404, `no rejection for change "${c.req.param("changeId")}"`);
+    await logEvent(deps.stateDir, {
+      kind: "unrejected",
+      at: now().toISOString(),
+      serverId: removed.serverId,
+      toolName: removed.toolName,
+      changeId: removed.changeId,
+      by: reviewer,
+    });
+    return c.body(null, 204);
+  });
+
+  // Remove a server from latch.lock with its pending changes and rejections; client configs are
+  // untouched. 404 when latch.lock has no such server. Returns { tools, pending, rejections }.
+  app.post("/api/servers/:id/forget", async (c) => {
+    const removed = await forgetServer({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, serverId: c.req.param("id") });
+    if (removed === undefined) throw new ApiError(404, `no server "${c.req.param("id")}" in latch.lock`);
+    return c.json(removed);
   });
 
   // What is serving: the LatchVerify version, whether development mode is on (the UI shows the

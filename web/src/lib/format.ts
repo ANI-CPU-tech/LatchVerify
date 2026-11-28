@@ -184,6 +184,7 @@ const EVENT_TITLES: Record<LatchEvent["kind"], string> = {
   call_blocked: "Call blocked",
   approved: "Change approved",
   rejected: "Change rejected",
+  unrejected: "Rejection taken back",
   lock_tampered: "latch.lock changed outside LatchVerify",
   lock_unrecorded: "latch.lock has no integrity record",
 };
@@ -215,6 +216,8 @@ export function describeEvent(event: LatchEvent): { title: string; subject: stri
       return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `Approved by ${event.approvedBy}`, tone: "success" };
     case "rejected":
       return { title, subject: `${event.serverId} / ${event.toolName}`, detail: "Rejected; the tool stays blocked", tone: "neutral" };
+    case "unrejected":
+      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `By ${event.by}; queued for review again when the server next lists it`, tone: "warning" };
     case "lock_tampered":
       return {
         title,
