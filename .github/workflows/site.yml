@@ -4,9 +4,11 @@
 # One-time setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
 #
 # The download buttons are filled in at build time from the latest release, and the page refreshes
-# them from the GitHub API in the visitor's browser, so a new release shows up without a rebuild.
-# The daily run keeps the built-in fallback current too: a release published by build-installers.yml
-# uses the workflow token, and GitHub does not start other workflows for events that token causes.
+# them from the GitHub API in the visitor's browser. The built-in copy is what crawlers, link
+# previews, visitors without JavaScript and visitors over the API's rate limit see, so the site is
+# rebuilt as soon as build-installers.yml publishes a release. That takes workflow_run: the release
+# is published with the workflow token, and GitHub starts no workflow for a "release" event that
+# token causes. The daily run is a backstop.
 name: Site
 
 on:
@@ -20,6 +22,9 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/site.yml"
+  workflow_run:
+    workflows: ["Build installers"]
+    types: [completed]
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -35,6 +40,13 @@ concurrency:
 jobs:
   build:
     name: Build the site
+    # After Build installers, only when it published a release: a successful run for a v* tag.
+    # A run started from the Actions tab builds installers without publishing anything.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
