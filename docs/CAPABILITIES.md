@@ -76,7 +76,11 @@ LatchVerify is fully functional without it. Air-gapped installs never call out.
 ## Detectors
 
 These run over every text field: the description, the title, and each parameter's
-description.
+description. Parameter names and their `default`, `enum`, `const` and `examples` values
+are checked for invisible characters and imperative phrasing only, because ordinary
+values hold paths and names.
+
+`outputSchema` is not covered: it is neither hashed nor scanned.
 
 - **`unicode.ts`** checks fixed codepoint ranges (`SUSPICIOUS_RANGES`): zero-width
   (U+200B–U+200D, U+2060–U+2064, U+FEFF), bidi controls (U+202A–U+202E,
