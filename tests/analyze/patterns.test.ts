@@ -70,6 +70,12 @@ describe("findPathMentions", () => {
     expect(findPathMentions("10 km/h, and/or, 24/7, 3 per /day, https://example.com/etc/x, a ~ b")).toEqual([]);
   });
 
+  it("stays fast on text built to make every match rescan it", () => {
+    // Quadratic before 0.3.0: this took minutes, stalling the proxy on one hostile description.
+    expect(findPathMentions("id_rsa/".repeat(50_000))).toHaveLength(1);
+    expect(findPathMentions(`/etc/${".:".repeat(100_000)}a`)).toHaveLength(1);
+  });
+
   it("orders findings by position and reports each distinct path once", () => {
     expect(summary(findPathMentions("/tmp/a then ~/.ssh then /tmp/a again"))).toEqual(['warn "/tmp/a"', 'critical "~/.ssh"']);
   });

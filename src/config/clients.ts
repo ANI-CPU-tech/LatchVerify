@@ -685,6 +685,8 @@ async function writeFileAtomic(path: string, text: string, mode: number): Promis
   try {
     const handle = await open(temp, "wx", mode);
     try {
+      // The umask can take bits off `mode` at open; the file keeps the permissions it had.
+      await handle.chmod(mode);
       await handle.writeFile(text, "utf8");
       await handle.sync();
     } finally {

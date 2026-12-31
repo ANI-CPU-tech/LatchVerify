@@ -39,7 +39,7 @@ export function foldText(text: string): string {
 function splitWords(text: string): string[] {
   return foldText(text)
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length > 0);
@@ -572,7 +572,8 @@ const escapeRegExp = (text: string): string => text.replace(/[\^$\\.*+?()[\]{}|/
 export function findToolMentions(text: string, names: Iterable<string>): string[] {
   const found = new Set<string>();
   for (const name of names) {
-    if (name.length === 0 || found.has(name)) continue;
+    // The substring test is cheap, and most names are not in the text at all.
+    if (name.length === 0 || found.has(name) || !text.includes(name)) continue;
     const mention = new RegExp(`(?<!${NAME_CHAR})${escapeRegExp(name)}(?!${NAME_CHAR})`, "u");
     if (mention.test(text)) found.add(name);
   }

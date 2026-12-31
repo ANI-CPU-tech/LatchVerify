@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { sha256Hex } from "../analyze/hash.js";
 import { isAutoPass } from "../analyze/tiers.js";
 import type { LlmAdvisory, LockFile, McpTool, PendingChange, Rejection } from "../schema/index.js";
-import { appendEvent, type LatchEvent } from "../store/events.js";
+import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
 import { enqueue, updatePending } from "../store/pending.js";
 import { findRejection } from "../store/rejected.js";
 import { analyzeToolList, type DetectedChange, type ListAnalysis } from "./analysis.js";
@@ -86,7 +86,7 @@ export interface OwnListing {
   stale: boolean;
 }
 
-/** inflight value for a client tools/list that continues from a cursor: only a part of a list. */
+/** inflight value for a client tools/list that cannot verify the server: a page of a list, or one sent before list_changed. */
 const TOOLS_LIST_PAGE = "tools/list (page)";
 
 const FORWARD: InterceptDecision = Object.freeze({ action: "forward" });
@@ -209,9 +209,8 @@ async function onOwnToolList(ctx: InterceptorContext, response: JsonRpcResponse,
  * not have, nothing is queued and a `latch init` hint is logged. Otherwise every new or changed tool is
  * queued (tier 0 and 1 too, so `latch review` can fold them into the lockfile; the blocker lets
  * them through), logged as change_detected, and tier 0/1 also as auto_passed, except a new tool,
- * which stays blocked as unpinned until approved. A definition
- * already queued or already seen this session is not queued again, so repeated lists do not
- * churn change ids. A tool back at its pinned definition leaves ctx.observed, but its queued
+ * which stays blocked as unpinned until approved. A definition already queued or rejected is not
+ * queued again, so repeated lists do not churn change ids; one whose rejection was taken back is. A tool back at its pinned definition leaves ctx.observed, but its queued
  * change stays for review: the server did serve that definition.
  *
  * Only a complete list marks the server verified: one that neither continues from a cursor
@@ -287,24 +286,33 @@ async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, n
   if (!pinnedServer && analysis.changes.length > 0) {
     ctx.log(`${serverId}: not in latch.lock, so its tools are blocked as unpinned; run \`latch init\` to pin them`);
   }
+  // A part of a linked server's first list: the complete one pins these tools, so queueing them now
+  // would leave changes to review that are already approved. Calls stay unverified until then.
+  const awaitingFirstRun = pinnedServer && !complete && ctx.lockfile.servers[serverId]!.trustOnFirstUse === true;
   const added: DetectedChange[] = [];
-  for (const detected of pinnedServer ? analysis.changes : []) {
+  for (const detected of pinnedServer && !awaitingFirstRun ? analysis.changes : []) {
     const { change, reason } = detected;
     const { toolName, tier } = change;
     const composite = change.after.hashes.composite;
-    if (ctx.observed.get(toolName)?.after.hashes.composite === composite) continue;
+    const seen = ctx.observed.get(toolName);
+    const known = seen?.after.hashes.composite === composite ? seen : undefined;
     const queued = ctx.pending.find(
       (entry) => entry.serverId === serverId && entry.toolName === toolName && entry.after.hashes.composite === composite,
     );
-    ctx.observed.set(toolName, queued ?? change);
-    if (queued !== undefined) continue;
+    if (queued !== undefined) {
+      ctx.observed.set(toolName, queued);
+      continue;
+    }
     const rejection = findRejection(ctx.rejected, serverId, toolName, composite);
     if (rejection !== undefined) {
       // Not queued again: a reviewer already said no to exactly this definition.
-      ctx.log(`${serverId}/${toolName}: serves the definition rejected in ${rejection.changeId}; its calls stay blocked`);
+      ctx.observed.set(toolName, known ?? change);
+      if (known === undefined) ctx.log(`${serverId}/${toolName}: serves the definition rejected in ${rejection.changeId}; its calls stay blocked`);
       continue;
     }
 
+    // New, or seen before but no longer queued or rejected: its rejection was taken back.
+    ctx.observed.set(toolName, change);
     ctx.pending = enqueue(ctx.pending, change);
     added.push(detected);
     events.push({ kind: "change_detected", at, serverId, toolName, tier, changeId: change.id });
@@ -328,7 +336,7 @@ async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, n
     // In the background: frames are routed one at a time, and a model call must not hold them up.
     for (const { change, tool } of added) if (ctx.advise !== undefined && tool !== undefined) void attachAdvisory(ctx, change, tool);
   }
-  for (const event of events) await persist(ctx, "event log", () => appendEvent(ctx.stateDir, event));
+  await persist(ctx, "event log", () => appendEvents(ctx.stateDir, events));
 }
 
 /**
@@ -403,11 +411,14 @@ function describeReason(reason: BlockReason): string {
  *
  * Marks the server unverified, so calls are blocked until the new definitions are analyzed, logs
  * a list_changed event, and sends the proxy's own tools/list so the analysis does not wait for
- * the client to re-fetch. Then "forward": the client still learns the list changed.
+ * the client to re-fetch. Then "forward": the client still learns the list changed. A client's
+ * tools/list still in flight may be answered with the old definitions, so its response is analyzed
+ * but, like a page of a list, does not verify the server.
  */
 export async function onToolsListChanged(ctx: InterceptorContext, _notification: JsonRpcNotification): Promise<InterceptDecision> {
   ctx.verified = false;
   for (const listing of ctx.ownRequests.values()) listing.stale = true;
+  for (const [id, method] of ctx.inflight) if (method === "tools/list") ctx.inflight.set(id, TOOLS_LIST_PAGE);
   ctx.log(`${ctx.serverId}: server announced tools/list_changed; re-checking its tools`);
   requestToolList(ctx);
   await persist(ctx, "event log", () =>

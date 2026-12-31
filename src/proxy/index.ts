@@ -247,18 +247,8 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
         return undefined;
       }),
     refresh: async () => {
-      const nextLock = await lockStampNow().catch(() => lockStamp);
-      if (nextLock !== lockStamp) {
-        // Advance the stamp even on failure: a bad file is reported once, not on every call.
-        lockStamp = nextLock;
-        try {
-          const current = ctx.lockfile;
-          ctx.lockfile = await loadLockfile(async () => current);
-          logger.debug(`reloaded ${options.lockfilePath}`);
-        } catch (error) {
-          logger.warn(`kept the previous latch.lock: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
+      // The queue, then the rejections, then latch.lock: a decision writes them in the opposite
+      // order, so a change seen gone from the queue is always seen approved or rejected too.
       const nextPending = await fileStamp(pendingPath).catch(() => pendingStamp);
       if (nextPending !== pendingStamp) {
         pendingStamp = nextPending;
@@ -277,6 +267,18 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
           logger.debug(`reloaded the rejections (${ctx.rejected.length})`);
         } catch (error) {
           logger.warn(`kept the previous rejections: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      const nextLock = await lockStampNow().catch(() => lockStamp);
+      if (nextLock !== lockStamp) {
+        // Advance the stamp even on failure: a bad file is reported once, not on every call.
+        lockStamp = nextLock;
+        try {
+          const current = ctx.lockfile;
+          ctx.lockfile = await loadLockfile(async () => current);
+          logger.debug(`reloaded ${options.lockfilePath}`);
+        } catch (error) {
+          logger.warn(`kept the previous latch.lock: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     },

@@ -75,6 +75,12 @@ describe("setJsonc", () => {
     expect(four).toBe('{\n    "servers": {\n        "a": {\n            "command": "x"\n        }\n    }\n}');
   });
 
+  it("edits a file with a leading byte-order mark, keeping it", () => {
+    const text = setJsonc('\ufeff{\n  "a": 1\n}\n', ["b"], 2);
+    expect(text.startsWith("\ufeff{")).toBe(true);
+    expect(parseJsonc(text)).toEqual({ ok: true, value: { a: 1, b: 2 } });
+  });
+
   it("is plain JSON in, plain JSON out", () => {
     const next = setJsonc('{"servers": {"a": {"command": "x"}}}', ["servers", "a", "command"], "y");
     expect(JSON.parse(next)).toEqual({ servers: { a: { command: "y" } } });

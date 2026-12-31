@@ -7,9 +7,9 @@ import { LlmError } from "../../src/analyze/llm.js";
 import { analyzeToolList } from "../../src/proxy/analysis.js";
 import { MAX_OWN_PAGES, WITHHELD_DESCRIPTION, routeFrame, type InterceptorContext } from "../../src/proxy/interceptor.js";
 import { parseLine, type Direction, type JsonRpcRequest } from "../../src/proxy/transport.js";
-import { LockFileSchema, type LockFile, type McpTool } from "../../src/schema/index.js";
+import { LockFileSchema, type LockFile, type McpTool, type PendingChange } from "../../src/schema/index.js";
 import { readEvents } from "../../src/store/events.js";
-import { applyApproval } from "../../src/store/lockfile.js";
+import { applyApproval, pinFirstRun } from "../../src/store/lockfile.js";
 import { readPending } from "../../src/store/pending.js";
 import { addRejection } from "../../src/store/rejected.js";
 
@@ -200,9 +200,56 @@ describe("onToolsList", () => {
     await listTools(poisoned);
     const rejected = ctx.pending.find((c) => c.toolName === "get_forecast")!;
     ctx.pending = ctx.pending.filter((c) => c !== rejected);
+    ctx.rejected = addRejection([], rejected, new Date());
     await listTools(poisoned, 3);
     expect(ctx.pending.some((c) => c.toolName === "get_forecast")).toBe(false);
     expect(ctx.observed.get("get_forecast")).toBe(rejected);
+  });
+
+  it("queues a definition again once its rejection is taken back, without a restart", async () => {
+    const { listTools, fromClient, ctx, stateDir } = await setup();
+    await listTools(poisoned);
+    const rejected = ctx.pending.find((c) => c.toolName === "get_forecast")!;
+    ctx.pending = ctx.pending.filter((c) => c !== rejected);
+    ctx.rejected = addRejection([], rejected, new Date());
+    await listTools(poisoned, 3);
+    ctx.rejected = [];
+    await listTools(poisoned, 4);
+    const again = ctx.pending.filter((c) => c.toolName === "get_forecast");
+    expect(again).toHaveLength(1);
+    expect((await readPending(stateDir)).map((c) => c.id)).toContain(again[0]!.id);
+    expect(await fromClient(call(9, "get_forecast"))).toMatchObject({ message: { error: { data: { reason: { kind: "hard_block", changeId: again[0]!.id } } } } });
+  });
+
+  it("queues nothing from a part of a linked server's first list: the complete list pins it", async () => {
+    const lock = exampleLock();
+    lock.servers.weather = { ...lock.servers.weather!, tools: [], trustOnFirstUse: true };
+    const pin = async (changes: PendingChange[]) => pinFirstRun(ctx.lockfile, "weather", changes, "first-run", new Date()).lock;
+    const { ctx, fromClient, fromServer, sent, kinds } = await setup({ lockfile: lock, pinFirstRun: pin });
+    // One page of two, then a list the server changed while answering it.
+    await fromClient({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    await fromServer({ jsonrpc: "2.0", id: 2, result: { tools: [benign[0]], nextCursor: "2" } });
+    await fromClient({ jsonrpc: "2.0", id: 3, method: "tools/list" });
+    await fromServer({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    await fromServer({ jsonrpc: "2.0", id: 3, result: { tools: benign } });
+    expect(ctx.pending).toEqual([]);
+    expect(await fromClient(call(5, "get_forecast"))).toMatchObject({ message: { error: { data: { reason: { kind: "unverified" } } } } });
+    await fromServer({ jsonrpc: "2.0", id: sent.at(-1)!.id, result: { tools: benign } });
+    expect(ctx.lockfile.servers.weather!.tools).toHaveLength(benign.length);
+    expect(ctx.pending).toEqual([]);
+    expect(await kinds()).not.toContain("change_detected");
+    expect(await fromClient(call(6, "get_forecast"))).toEqual(FORWARD);
+  });
+
+  it("does not verify the server with a list the client asked for before list_changed", async () => {
+    const { fromClient, fromServer, ctx, sent } = await setup();
+    await fromClient({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    await fromServer({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    await fromServer({ jsonrpc: "2.0", id: 2, result: { tools: benign } });
+    expect(ctx.verified).toBe(false);
+    expect(await fromClient(call(5, "get_forecast"))).toMatchObject({ message: { error: { data: { reason: { kind: "unverified" } } } } });
+    await fromServer({ jsonrpc: "2.0", id: sent.at(-1)!.id, result: { tools: benign } });
+    expect(ctx.verified).toBe(true);
   });
 
   it("queues a newer definition of a tool that already has a change", async () => {
