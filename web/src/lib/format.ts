@@ -379,6 +379,38 @@ export function clientServerStatus(server: ClientServerState, answer: ClientRepo
   return { label: "Protected", tone: "success", detail: `${server.tools} ${server.tools === 1 ? "tool" : "tools"} pinned in latch.lock.` };
 }
 
+/** Why the servers in `notWrapped` cannot run behind latch, for the note under their names. */
+export function notWrappedReason(notWrapped: ClientReport["notWrapped"]): string {
+  const remote = "Remote servers have no command to put behind the proxy.";
+  const unsupported = "The others have no command and text arguments LatchVerify can read.";
+  const some = (reason: "remote" | "unsupported") => notWrapped.some((server) => server.reason === reason);
+  if (!some("remote")) return "Their entries have no command and text arguments LatchVerify can read.";
+  return some("unsupported") ? `${remote} ${unsupported}` : remote;
+}
+
+/** The browser tab's title, led by how many changes wait for review. */
+export const pageTitle = (page: string, waiting: number): string => `${waiting > 0 ? `(${waiting}) ` : ""}${page} · LatchVerify`;
+
+/** True when every word of `text` is in a change's tool, server or findings, or is its tier ("tier 3"). */
+export function changeMatches(change: PendingChange, text: string): boolean {
+  const words = `${change.toolName}\n${change.serverId}\n${change.before === null ? "new tool" : "changed"}\ntier ${change.tier}\n${change.findings.map((finding) => finding.message).join("\n")}`.toLowerCase();
+  return text.toLowerCase().split(/\s+/).every((word) => words.includes(word));
+}
+
+/** How much of this machine runs behind latch: servers counted per client, and the clients that leave some unchecked. */
+export function protection(report: ClientsReport): { total: number; protected: number; open: Array<{ name: string; count: number; answer: ClientReport["answer"] }> } {
+  const clients = report.clients.map((client) => {
+    const total = client.servers.length + client.notWrapped.length;
+    const count = total - client.servers.filter((server) => server.linked).length;
+    return { name: client.name, answer: client.answer, total, count };
+  });
+  const sum = (key: "total" | "count") => clients.reduce((all, client) => all + client[key], 0);
+  return { total: sum("total"), protected: sum("total") - sum("count"), open: clients.filter((client) => client.count > 0).map(({ name, count, answer }) => ({ name, count, answer })) };
+}
+
+/** Events as JSON Lines, the format of .latch/events.jsonl itself. */
+export const eventLines = (events: readonly LatchEvent[]): string => events.map((event) => `${JSON.stringify(event)}\n`).join("");
+
 /** Servers latch.lock (or the logs) know that no client on this machine starts, for their own section. */
 export function unclaimedServers(summaries: readonly ServerSummary[], report: ClientsReport | null): ServerSummary[] {
   const claimed = new Set(report?.clients.flatMap((client) => client.servers.map((server) => server.id)) ?? []);

@@ -808,3 +808,24 @@ describe("a definition that cannot be analyzed", () => {
     expect(ctx.pending).toEqual([]);
   });
 });
+
+describe("a batch from the server", () => {
+  const note = { jsonrpc: "2.0", method: "notifications/message", params: {} };
+
+  it("has the tools/list answer inside it checked", async () => {
+    const { ctx, fromClient, fromServer } = await setup();
+    await fromClient({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const decision = await fromServer([note, { jsonrpc: "2.0", id: 2, result: { tools: poisoned } }]);
+    expect(decision.action).toBe("rewrite");
+    const { message } = decision as unknown as { message: unknown[] };
+    expect(message[0]).toEqual(note);
+    expect(JSON.stringify(message[1])).toContain("definition was withheld");
+    expect(ctx.pending).not.toEqual([]);
+  });
+
+  it("is forwarded as it is when nothing in it changes", async () => {
+    const { fromServer } = await setup();
+    expect(await fromServer([note, { jsonrpc: "2.0", id: 9, result: {} }])).toEqual(FORWARD);
+    expect(await fromServer("[]")).toEqual(FORWARD);
+  });
+});

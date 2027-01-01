@@ -11,6 +11,7 @@ export const CLIENT_NAMES: Record<ClientId, string> = {
   cline: "Cline (VS Code)",
   "cline-cli": "Cline CLI",
   "gemini-cli": "Gemini CLI",
+  "copilot-cli": "GitHub Copilot CLI",
   zed: "Zed",
   "lm-studio": "LM Studio",
   "amazon-q": "Amazon Q Developer",

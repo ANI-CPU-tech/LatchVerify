@@ -97,7 +97,7 @@ export async function runAdd(options: AddOptions): Promise<number> {
   const detection = await detectClients();
   const problem = detection.problems.find((found) => found.client === client);
   if (problem !== undefined) return fail(`${problem.path} ${problem.message}; fix it before adding a server to it`);
-  const detected = detection.configs.find((found) => found.client === client);
+  const detected = detection.configs.find((found) => found.client === client && found.scope === undefined);
   const config: ClientConfig = detected ?? { client, ...clientLocations(client)[0]!, servers: {}, serverIds: [] };
   say(pc.bold(`latch add ${printable(name)}: ${printable(lockfilePath)}${options.dryRun ? pc.yellow(" (dry run: nothing is written)") : ""}`));
   // Every id in the map, not just config.servers: an HTTP server of that name must not be replaced either.

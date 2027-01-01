@@ -3,7 +3,7 @@ import { AlertIcon, ArrowRightIcon, LogIcon, QueueIcon, ServerIcon, ToolCheckIco
 import { TierBadge } from "../components/TierBadge";
 import { Badge, EmptyState, ErrorState, LoadingState, Panel, PanelLink, StatusDot, TONE_TEXT, buttonClass } from "../components/ui";
 import { useData, type Resource } from "../lib/data";
-import { approvedToolCount, dateTime, describeEvent, relativeTime, serverSummaries, type Tone } from "../lib/format";
+import { approvedToolCount, dateTime, describeEvent, plural, protection, relativeTime, serverSummaries, type Tone } from "../lib/format";
 import { href } from "../lib/router";
 import { useCountUp } from "../lib/useCountUp";
 
@@ -31,13 +31,15 @@ function Metric({ label, value, link, icon, tone = "neutral" }: { label: string;
 const ready = <T,>(resource: Resource<T>): T | null => (resource.status === "ready" ? resource.data : null);
 
 export function Overview() {
-  const { pending, lockfile, events, reload } = useData();
+  const { pending, lockfile, events, clients, reload } = useData();
   const queue = ready(pending);
   const lock = ready(lockfile);
   const log = ready(events);
   const highRisk = queue?.filter((item) => item.change.tier === 3) ?? [];
   // Only with latch.lock loaded: without it every server would look unpinned.
   const servers = lock ? serverSummaries(lock, (queue ?? []).map((item) => item.change), log ?? []) : [];
+  const report = ready(clients);
+  const coverage = report ? protection(report) : null;
   const recent = (log ?? []).slice(-6).reverse();
 
   return (
@@ -77,6 +79,25 @@ export function Overview() {
         <Metric label="Approved tools in latch.lock" value={lock ? approvedToolCount(lock) : null} link={href({ page: "tools", server: null })} icon={<ToolCheckIcon />} />
         <Metric label="Servers in latch.lock" value={lock ? Object.keys(lock.servers).length : null} link={href({ page: "servers" })} icon={<ServerIcon />} />
       </div>
+
+      {coverage && coverage.total > 0 && (
+        <section aria-label="Protection on this machine" className="space-y-2 rounded-lg border bg-card-glass p-4 shadow-card backdrop-blur-sm">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p className="text-sm font-medium">
+              {coverage.protected === coverage.total ? `All ${plural(coverage.total, "server")} on this machine run behind LatchVerify` : `${coverage.protected} of ${plural(coverage.total, "server")} on this machine run behind LatchVerify`}
+            </p>
+            <PanelLink href={href({ page: "servers" })}>{coverage.open.length > 0 ? "See which" : "Manage"}</PanelLink>
+          </div>
+          <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted">
+            <div className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${coverage.open.length > 0 ? "bg-warning" : "bg-success"}`} style={{ width: `${(100 * coverage.protected) / coverage.total}%` }} />
+          </div>
+          {coverage.open.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Unchecked: {coverage.open.map((client) => `${client.name} ${client.count}${client.answer === "connected" ? "" : " (not connected)"}`).join(", ")}
+            </p>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Panel title="Recent activity" icon={<LogIcon />} action={<PanelLink href={href({ page: "audit" })}>View all</PanelLink>} bodyClassName="">

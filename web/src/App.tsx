@@ -3,6 +3,7 @@ import { AppShell, NAV } from "./components/AppShell";
 import { PageTransition } from "./components/PageTransition";
 import { EmptyState, LoadingState, Panel, buttonClass } from "./components/ui";
 import { DataProvider, useData } from "./lib/data";
+import { pageTitle } from "./lib/format";
 import { href, type Route } from "./lib/router";
 import { navigate, useRoute } from "./lib/useRoute";
 import { ThemeProvider } from "./lib/theme";
@@ -87,12 +88,13 @@ function Page({ route }: { route: Route }) {
 /** The page for the current route, titled after its nav entry; a hidden dev-only page is "Not found". */
 function Routed() {
   const route = useRoute();
-  const { dev } = useData();
+  const { dev, pending } = useData();
+  const waiting = pending.status === "ready" ? pending.data.length : 0;
   const label = NAV.find((item) => item.page === route.page && (dev || !item.devOnly))?.label ?? "Not found";
 
   useEffect(() => {
-    document.title = `${label} · LatchVerify`;
-  }, [label]);
+    document.title = pageTitle(label, waiting);
+  }, [label, waiting]);
 
   return (
     <AppShell current={route.page}>

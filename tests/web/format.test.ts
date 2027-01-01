@@ -295,7 +295,7 @@ describe("clients on the dashboard", () => {
 
   it("finds the servers latch.lock knows that no client here starts", () => {
     const summaries = serverSummaries(lock, [], []);
-    const report = { clients: [{ id: "cursor" as const, name: "Cursor", answer: "connected" as const, files: [], servers: [server()], problems: [] }] };
+    const report = { clients: [{ id: "cursor" as const, name: "Cursor", answer: "connected" as const, files: [], servers: [server()], notWrapped: [], problems: [] }] };
     expect(unclaimedServers(summaries, report)).toEqual([]);
     expect(unclaimedServers(summaries, { clients: [] }).map((s) => s.id)).toEqual(["weather"]);
     expect(unclaimedServers(summaries, null).map((s) => s.id)).toEqual(["weather"]);

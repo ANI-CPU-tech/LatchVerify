@@ -12,6 +12,7 @@ import {
   isNotification,
   isRequest,
   isResponse,
+  parseLine,
   type Direction,
   type Frame,
   type JsonRpcId,
@@ -125,6 +126,7 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
       if (untagged?.method === "tools/call") return refuseMalformedCall(ctx, untagged);
       return FORWARD;
     }
+    if (isBatch(frame.raw)) return onServerBatch(ctx, JSON.parse(frame.raw) as unknown[]);
     // No version tag, but a lenient client may still read it as the answer to its tools/list.
     const untagged = jsonObject(frame.raw);
     return untagged !== undefined && isAnswer(untagged) ? onAnswer(ctx, untagged as JsonRpcResponse) : FORWARD;
@@ -149,6 +151,26 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     return onToolsListChanged(ctx, message);
   }
   return FORWARD;
+}
+
+/**
+ * A batch from the server, which a client on MCP 2025-03-26 may accept: each message is checked as
+ * if it came alone. The batch is forwarded as it is unless one of them was changed or dropped.
+ */
+async function onServerBatch(ctx: InterceptorContext, messages: unknown[]): Promise<InterceptDecision> {
+  const kept: unknown[] = [];
+  let changed = false;
+  for (const message of messages) {
+    // A batch never holds another one.
+    const decision = Array.isArray(message) ? DROP : await routeFrame(ctx, "server->client", parseLine(JSON.stringify(message)));
+    if (decision.action === "forward") kept.push(message);
+    else {
+      changed = true;
+      if (decision.action === "rewrite") kept.push(decision.message);
+    }
+  }
+  if (!changed) return FORWARD;
+  return kept.length === 0 ? DROP : { action: "rewrite", message: kept as unknown as JsonRpcMessage };
 }
 
 /** A server message that carries a result for some id, whatever else is in it: a client may accept it although isResponse does not. */

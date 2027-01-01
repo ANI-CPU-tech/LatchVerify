@@ -1,5 +1,5 @@
 import { formatCodepoint } from "../analyze/unicode.js";
-import type { ClientConfig, ConfigProblem } from "../config/clients.js";
+import type { ClientConfig, ConfigProblem, NotWrapped } from "../config/clients.js";
 
 /**
  * Text safe to print on a terminal: control and format characters (escape sequences, bidi
@@ -29,6 +29,17 @@ export function oldBackupWarning(paths: readonly string[]): string[] {
   return [
     `! ${paths.length === 1 ? "1 copy" : `${paths.length} copies`} of your client configs, made by an earlier LatchVerify version, still ${paths.length === 1 ? "holds" : "hold"} your API keys. LatchVerify no longer makes them; delete ${paths.length === 1 ? "it" : "them"}:`,
     ...paths.map((path) => `    ${printable(path)}`),
+  ];
+}
+
+/** The lines naming the servers of one config that latch cannot wrap, and why; none when it can wrap all. */
+export function notWrappedWarning(config: Pick<ClientConfig, "client" | "notWrapped">): string[] {
+  const ids = (reason: NotWrapped["reason"]) => (config.notWrapped ?? []).filter((server) => server.reason === reason).map((server) => printable(server.id)).join(", ");
+  const remote = ids("remote");
+  const unsupported = ids("unsupported");
+  return [
+    ...(remote === "" ? [] : [`! not protected in ${config.client}: ${remote} (remote; latch guards only servers started by a command)`]),
+    ...(unsupported === "" ? [] : [`! not protected in ${config.client}: ${unsupported} (the entry has no command and text arguments latch can read)`]),
   ];
 }
 

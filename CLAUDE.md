@@ -115,7 +115,8 @@ that blocks on every reword gets disabled by its users.
   cannot be used is a problem, reported and never rewritten. Claude Code's per-project servers in
   `~/.claude.json` are extra configs with a `scope`; project `.mcp.json` files are never written
   (shared through git). `writeClientConfig` edits `command` and `args` in place with `setJsonc`;
-  it makes no copy. `findOldBackups` lists `.bak` copies earlier versions left, for the user to
+  it makes no copy. Entries latch cannot wrap (remote, or no readable launch) are listed in `notWrapped` and shown by
+  setup, status and the MCP Servers page, never skipped silently. VS Code builds also have one config per profile. `findOldBackups` lists `.bak` copies earlier versions left, for the user to
   delete. Ids and names: `config/client-ids.ts`, `config/client-names.ts` (light, for startup).
 - Linking: `linkServer` records a server with `program`, `launch` (`launchHash`) and
   `trustOnFirstUse`; the proxy's `pinFirstRun` pins its first complete tool list, holding back every tier-3 tool (trusted
@@ -221,6 +222,8 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
   reloads them all.
 - `lib/api.ts` validates every response with the shared zod schemas
   (`src/schema/event.ts` holds the event log schema for this reason).
+- Shortcuts: `lib/shortcuts.ts` (pure rules and the help's list), `lib/shortcutEvent.ts` (DOM side), `components/ShortcutHelp.tsx`
+  (`/` focuses the page's search input, `?` opens the help); the Review page handles J and K. No shortcut may approve or reject.
 - `lib/format.ts` holds the pure view logic (plain-language explanations, server
   summaries). Keep logic there, not in components, so `tests/web/` can test it in node.
 - `lib/simulation.ts` holds the Simulation page's scenario (`RUG_PULL`, built from

@@ -16,7 +16,7 @@ export async function clientsReport(lock: LockFile, settings: Settings): Promise
     let entry = reports.get(id);
     if (entry === undefined) {
       const answer = settings.clients[id];
-      entry = { id, name: CLIENT_NAMES[id], answer: answer === true ? "connected" : answer === false ? "declined" : "unasked", files: [], servers: [], problems: [] };
+      entry = { id, name: CLIENT_NAMES[id], answer: answer === true ? "connected" : answer === false ? "declined" : "unasked", files: [], servers: [], notWrapped: [], problems: [] };
       reports.set(id, entry);
     }
     return entry;
@@ -24,6 +24,7 @@ export async function clientsReport(lock: LockFile, settings: Settings): Promise
   for (const config of detection.configs) {
     const entry = report(config.client);
     entry.files.push({ path: config.path, ...(config.scope === undefined ? {} : { scope: config.scope }) });
+    entry.notWrapped.push(...(config.notWrapped ?? []));
     for (const [id, server] of Object.entries(config.servers)) {
       const pinned = Object.hasOwn(lock.servers, id) ? lock.servers[id]! : undefined;
       entry.servers.push({

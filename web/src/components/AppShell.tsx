@@ -6,6 +6,7 @@ import { sceneFor } from "../lib/themes";
 import { NAV_OPEN_DELAY_MS, navKeyTarget } from "../lib/nav";
 import { href, type Page } from "../lib/router";
 import { FlaskIcon, GitIcon, TerminalIcon, HomeIcon, LogIcon, QueueIcon, RefreshIcon, ServerIcon, SettingsIcon, ToolCheckIcon } from "./icons";
+import { ShortcutHelp } from "./ShortcutHelp";
 import { StatusDot, buttonClass } from "./ui";
 
 /** The sections. `devOnly` ones show only in development mode (GET /api/info). */
@@ -197,6 +198,7 @@ export function AppShell({ current, children }: { current: Page; children: React
               <RefreshIcon className={busy ? "motion-safe:animate-spin" : undefined} />
               <span className="hidden sm:inline">{busy ? "Loading" : "Refresh"}</span>
             </button>
+            <ShortcutHelp />
           </div>
         </div>
         <nav aria-label="Sections" className="overflow-x-auto border-t px-2 py-1.5 [scrollbar-width:none] md:hidden">

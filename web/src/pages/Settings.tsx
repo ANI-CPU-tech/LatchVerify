@@ -290,7 +290,7 @@ function Updates() {
         {!desktop ? (
           <>
             <p className="text-sm text-muted-foreground">Updates install from the LatchVerify app. In a terminal:</p>
-            <Terminal>latch update</Terminal>
+            <Terminal copy="latch update">latch update</Terminal>
           </>
         ) : status !== null && !status.installed ? (
           <p className="text-sm text-muted-foreground">This LatchVerify was built from source, so it does not update itself: use git pull and pnpm build.</p>
@@ -406,7 +406,7 @@ function Uninstall() {
             {busy ? "Uninstalling..." : "Uninstall LatchVerify..."}
           </button>
         ) : (
-          <Terminal>latch uninstall --yes</Terminal>
+          <Terminal copy="latch uninstall --yes">latch uninstall --yes</Terminal>
         )}
         {error && (
           <p role="alert" className="text-sm text-destructive">

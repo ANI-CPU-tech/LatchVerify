@@ -12,6 +12,7 @@ export const SUPPORTED_CLIENTS = [
   "cline",
   "cline-cli",
   "gemini-cli",
+  "copilot-cli",
   "zed",
   "lm-studio",
   "amazon-q",

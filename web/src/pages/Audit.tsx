@@ -1,13 +1,25 @@
+import type { LatchEvent } from "@schema/index.js";
 import { Select } from "../components/Select";
 import { useEffect, useState } from "react";
 import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass, inputClass } from "../components/ui";
 import { MAX_EVENTS } from "../lib/api";
 import { useData } from "../lib/data";
-import { EVENT_KINDS, dateTime, describeEvent, eventTitle, filterEvents, relativeTime, type EventFilter } from "../lib/format";
+import { EVENT_KINDS, dateTime, describeEvent, eventLines, eventTitle, filterEvents, relativeTime, type EventFilter } from "../lib/format";
 import type { Query } from "../lib/router";
 import { navigate } from "../lib/useRoute";
 
 const PAGE_SIZE = 100;
+
+/** Saves `events` to a file on this machine; nothing is sent anywhere. */
+function saveEvents(events: readonly LatchEvent[]): void {
+  const url = URL.createObjectURL(new Blob([eventLines(events)], { type: "application/x-ndjson" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `latch-events-${new Date().toISOString().slice(0, 10)}.jsonl`;
+  link.click();
+  // The download reads the URL after this task, so it is not released at once.
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /**
  * .latch/events.jsonl, newest first, filterable by kind, server and text. The filters live in the
@@ -78,6 +90,9 @@ export function Audit({ query = {} }: { query?: Query }) {
                   update({ q: event.target.value });
                 }}
               />
+              <button type="button" className={buttonClass("secondary", "sm")} disabled={filtered.length === 0} onClick={() => saveEvents([...filtered].reverse())} title="Save these events as JSON Lines, oldest first">
+                Export
+              </button>
               {filtering && (
                 <button type="button" className={buttonClass("ghost", "sm")} onClick={() => navigate({ page: "audit" }, { replace: true })}>
                   Clear

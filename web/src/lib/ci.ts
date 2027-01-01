@@ -12,3 +12,6 @@ export const VERIFY_EXIT_CODES = [
 /** The GitHub Actions steps from docs/LOCKFILE.md. */
 export const CI_SNIPPET = `- run: pnpm install --frozen-lockfile
 - run: pnpm exec latch verify`;
+
+/** Commits an approval, so it reaches CI and the rest of the team. */
+export const COMMIT_COMMAND = `git add latch.lock\ngit commit -m "chore(latch): approve tool changes"`;

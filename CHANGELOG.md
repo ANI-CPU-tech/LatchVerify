@@ -8,6 +8,19 @@
 - **Parameters declared only through `patternProperties` or `required` count as capabilities.** A tool could take a `command` that way without showing as able to run programs.
 - **`latch lock status` and `latch lock accept` show every edit that matters.** A changed start command, changed recorded capabilities, and a server set to approve its tools without review were reported as "only formatting or timestamps differ".
 
+- **Servers LatchVerify cannot protect are named instead of left out.** Remote servers, and entries whose launch it cannot read, were silently skipped, so a client could show "5/6 protected" with more servers unchecked. `latch setup`, `latch status` and the MCP Servers page list them.
+- **Servers with `"type": "local"`, `"args": null` or `"env": null` are protected.** They were silently skipped.
+- **A tool list inside a JSON-RPC batch from the server is checked** like any other.
+
+### Added
+- **GitHub Copilot CLI** (`~/.copilot/mcp-config.json`) is a supported client.
+- **VS Code profiles**: the MCP servers of every profile in VS Code, VS Code Insiders and VSCodium are found, not only the default profile's.
+- **See how much of this machine is protected**: Overview shows how many servers run behind LatchVerify and which clients leave some unchecked.
+- **Keyboard shortcuts**: `/` goes to the page's search, `J` and `K` step through the Review Queue, `?` lists them all. No key approves or rejects.
+- **Filter the Review Queue** by tool, server, finding or tier once it holds five changes.
+- **Connect all** on the MCP Servers page connects every client not asked about yet.
+- **Copy** buttons on commands and JSON, **Export** on the Audit Log (the filtered events, as JSON Lines), and the number of waiting changes in the tab title.
+
 ### Fixed
 - **The Audit Log no longer hides events while it is short.** With fewer events than the page asks for, the oldest ones were left out.
 - **A tool definition that cannot be analyzed is queued once, and stays rejected.** It came back as a new change every time the server listed its tools. It can no longer be approved, which never had a lasting effect.

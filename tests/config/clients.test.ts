@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseJsonc } from "../../src/config/jsonc.js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INSTALL_LAUNCH,
   PROXY_COMMAND,
@@ -53,6 +53,7 @@ describe("clientConfigPath", () => {
       ],
       "cline-cli": [{ path: "/home/dev/.cline/data/settings/cline_mcp_settings.json", serversPath: ["mcpServers"] }],
       "gemini-cli": [{ path: "/home/dev/.gemini/settings.json", serversPath: ["mcpServers"] }],
+      "copilot-cli": [{ path: "/home/dev/.copilot/mcp-config.json", serversPath: ["mcpServers"] }],
       zed: [{ path: "/home/dev/.config/zed/settings.json", serversPath: ["context_servers"] }],
       "lm-studio": [{ path: "/home/dev/.lmstudio/mcp.json", serversPath: ["mcpServers"] }],
       "amazon-q": [
@@ -388,6 +389,7 @@ describe.skipIf(onWindows)("detectClients", () => {
       "mcpServers",
       "mcpServers",
       "mcpServers",
+      "mcpServers",
       "context_servers",
       "mcpServers",
       "mcpServers",
@@ -516,6 +518,7 @@ const FIXTURE_SERVERS: Record<ClientId, string[][]> = {
   cline: [["my-server"]],
   "cline-cli": [["my-server"]],
   "gemini-cli": [["pythonTools"]],
+  "copilot-cli": [["playwright"]],
   zed: [["local-mcp-server"]],
   "lm-studio": [["time"]],
   "amazon-q": [["awslabs.aws-documentation-mcp-server"], ["git"]],
@@ -578,6 +581,43 @@ describe.skipIf(onWindows)("every supported client, on its documented example co
     }
     // VS Code's three fixtures carry 3 comments each, Zed's 4, OpenCode's JSONC 1.
     expect(checkedComments).toBe(14);
+  });
+});
+
+describe.skipIf(onWindows)("servers a client starts that are easy to miss", () => {
+  let home: string;
+  beforeEach(async () => void (home = await fakeHome()));
+  afterEach(() => rm(home, { recursive: true, force: true }));
+
+  it("wraps entries of type local and entries with null args or env", async () => {
+    const path = await writeConfig("cursor", { mcpServers: { a: { type: "local", command: "x" }, b: { command: "x", args: null }, c: { command: "x", args: ["y"], env: null } } });
+    const config = (await detectClients()).configs[0]!;
+    expect(config.servers).toEqual({ a: { command: "x" }, b: { command: "x" }, c: { command: "x", args: ["y"] } });
+    expect(config.notWrapped).toBeUndefined();
+    await writeClientConfig({ ...config, servers: Object.fromEntries(Object.entries(config.servers).map(([id, entry]) => [id, wrapWithProxy(id, entry)])) });
+    expect(JSON.parse(await readFile(path, "utf8")).mcpServers.b.args).toEqual(["proxy", "--server", "b", "--", "x"]);
+  });
+
+  it("lists the servers it cannot wrap, and why", async () => {
+    await writeConfig("cursor", { mcpServers: { web: { url: "https://x" }, port: { command: "x", args: [80] }, old: { command: { path: "x" } }, fine: { command: "x" } } });
+    expect((await detectClients()).configs[0]!.notWrapped).toEqual([
+      { id: "web", reason: "remote" },
+      { id: "port", reason: "unsupported" },
+      { id: "old", reason: "unsupported" },
+    ]);
+  });
+
+  it("finds the servers of every VS Code profile", async () => {
+    for (const client of ["vscode", "vscode-insiders", "vscodium"] as const) {
+      const profiles = join(dirname(clientConfigPath(client)), "profiles");
+      await mkdir(join(profiles, "-1f2e"), { recursive: true });
+      await mkdir(join(profiles, "no-servers"));
+      await writeFile(join(profiles, "stray"), "");
+      await writeFile(join(profiles, "-1f2e", "mcp.json"), JSON.stringify({ servers: { inprofile: { command: "x" } } }));
+    }
+    const { configs, problems } = await detectClients();
+    expect(problems).toEqual([]);
+    expect(configs.map(({ client, scope, servers }) => [client, scope, Object.keys(servers)])).toEqual(["vscode", "vscode-insiders", "vscodium"].map((client) => [client, "profile -1f2e", ["inprofile"]]));
   });
 });
 

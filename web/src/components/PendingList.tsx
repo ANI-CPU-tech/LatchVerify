@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 import type { ReviewItem } from "../lib/api";
-import { relativeTime } from "../lib/format";
+import { plural, relativeTime } from "../lib/format";
 import { navKeyTarget } from "../lib/nav";
 import { href } from "../lib/router";
 import { navigate } from "../lib/useRoute";
@@ -49,7 +49,7 @@ export function PendingList({ items, selectedId }: Props) {
                   <TierBadge tier={change.tier} />
                 </span>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  {change.serverId} · {change.before ? "changed" : "new tool"} · {change.findings.length} findings ·{" "}
+                  {change.serverId} · {change.before ? "changed" : "new tool"} · {plural(change.findings.length, "finding")} ·{" "}
                   <time dateTime={change.detectedAt}>{relativeTime(change.detectedAt)}</time>
                 </p>
               </a>
