@@ -49,6 +49,12 @@ describe("pendingSummary", () => {
     expect(pendingSummary([change("get_alerts", 2)])).toMatchObject({ title: "1 tool change waits for your review", urgency: "normal" });
   });
 
+  it("leaves out changes that auto-passed, but not new tools, which are blocked", () => {
+    const quiet = { gained: [], lost: [], loosened: [] };
+    expect(pendingSummary([change("reworded", 0, { capabilityDelta: quiet }), change("narrowed", 1, { capabilityDelta: quiet })])).toBeUndefined();
+    expect(pendingSummary([change("reworded", 0), change("brand_new", 0, { before: null })])).toMatchObject({ title: "1 tool change waits for your review", body: expect.stringContaining("weather/brand_new.") });
+  });
+
   it("names three tools and counts the rest", () => {
     const queue = ["a", "b", "c", "d", "e"].map((name) => change(name, 2));
     expect(pendingSummary(queue)!.body).toBe("weather/a, weather/b, weather/c and 2 more. Their calls are blocked until you approve or reject them.");

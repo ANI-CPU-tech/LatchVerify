@@ -274,8 +274,10 @@ const MAX_CARD_DESCRIPTION = 600;
  */
 export function renderChange(change: PendingChange, lock: LockFile): string {
   const colour = change.tier === 3 ? pc.red : change.tier === 2 ? pc.yellow : pc.green;
+  // A new tool is blocked whatever its tier.
+  const label = change.before === null && change.tier < 2 ? "blocked until approved" : TIER_LABEL[change.tier];
   const lines = [
-    `${colour(`tier ${change.tier} · ${TIER_LABEL[change.tier]}`)}  ${pc.bold(printable(`${change.serverId}/${change.toolName}`))}  ${pc.dim(change.id)}`,
+    `${colour(`tier ${change.tier} · ${label}`)}  ${pc.bold(printable(`${change.serverId}/${change.toolName}`))}  ${pc.dim(change.id)}`,
     `  detected  ${change.detectedAt}`,
     `  changed   ${describeDefinitionChange(change)}`,
   ];

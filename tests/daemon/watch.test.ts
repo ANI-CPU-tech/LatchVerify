@@ -164,6 +164,13 @@ describe.skipIf(process.platform === "win32")("startWatcher", { timeout: 30_000 
     expect(shown.find((notification) => notification.title === "LatchVerify linked added")!.body).toContain("first run");
   });
 
+  it("does not announce a change that auto-passed", async () => {
+    watcher = await startWatcher(options);
+    shown.length = 0;
+    await writePending(options.stateDir, [change("chg_reword", 0), { ...change("chg_gain", 2), toolName: "other", after: { ...change("x", 2).after, name: "other" } }]);
+    await eventually(() => expect(shown.map(({ title }) => title)).toEqual(["weather/other changed and needs review"]));
+  });
+
   it("stays quiet when notifications are off", async () => {
     await updateSettings(options.settingsPath, { notifications: false });
     await writePending(options.stateDir, [change("chg_1", 3)]);

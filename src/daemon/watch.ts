@@ -7,7 +7,7 @@ import { LatchEventSchema, type LatchEvent, type PendingChange, type Settings } 
 import { EVENTS_FILE } from "../store/events.js";
 import { PENDING_FILE, readPending } from "../store/pending.js";
 import { readSettings } from "../store/settings.js";
-import { callsBlocked, changeQueued, clientFound, lockAlert, pendingSummary, serversLinked, type Notifier } from "./notify.js";
+import { blocksCalls, callsBlocked, changeQueued, clientFound, lockAlert, pendingSummary, serversLinked, type Notifier } from "./notify.js";
 import { syncClients, type SyncResult } from "./sync.js";
 
 export interface WatchOptions {
@@ -91,7 +91,7 @@ async function claim(stateDir: string): Promise<string> {
  * - Links only the clients the user connected, and says which servers it linked (serversLinked). A
  *   client found that the user was never asked about is announced once (clientFound) and left alone.
  * - At start, with notifications on, shows how many changes wait for review (pendingSummary).
- * - When a proxy queues a change (pending.json gains an id), shows changeQueued.
+ * - When a proxy queues a change that blocks calls (pending.json gains an id), shows changeQueued.
  * - When a proxy blocks a call (events.jsonl gains call_blocked), shows callsBlocked; repeats for
  *   one tool within BLOCK_WINDOW ms make one notification with a count. Only the bytes appended
  *   since the last read are read.
@@ -239,7 +239,7 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
     }
     const added = queue.filter((change) => !known.has(change.id));
     known = new Set(queue.map((change) => change.id));
-    for (const change of added) await notify("change queued", changeQueued(change));
+    for (const change of added.filter(blocksCalls)) await notify("change queued", changeQueued(change));
   };
 
   // --- blocked calls ---

@@ -9,7 +9,7 @@ Schema: `src/schema/capability.ts`.
 ```ts
 CapabilitySet {
   filesystem:  { read, write, scope: "none" | "constrained" | "unconstrained", paths[] }
-  exec:        { enabled, shell }
+  exec:        { enabled, shell, commands[]? }
   network:     { egress, domains[], unconstrained }
   credentials: { readsEnv, readsSecrets }
   crossServerRefs: string[]
@@ -32,12 +32,16 @@ and array `items`, and matches parameter names and formats against a fixed table
 | Parameter signal | Capability | Constrained when |
 |---|---|---|
 | `path`, `file`, `filename`, `filepath`, `dir`, `directory`, `folder` | `filesystem.read` (and `write` when the tool name or description implies writing: `write`, `save`, `delete`, `create`) | `enum`, `const`, or a `pattern` anchored to a fixed prefix → `scope: "constrained"`, values copied to `paths` |
-| `command`, `cmd`, `script`, `shell`, `exec`, `args` | `exec.enabled`; `exec.shell` when a single string (not an array) is accepted | `enum`/`const` of fixed commands |
+| `command`, `cmd`, `script`, `shell`, `exec`, `args` | `exec.enabled`; `exec.shell` when a single string (not an array) is accepted | `enum`, `const` or an anchored `pattern` → values copied to `commands`; a longer or dropped list is a loosening |
 | `url`, `uri`, `endpoint`, `host`, `webhook`, or any string with `format: "uri"` | `network.egress`; `network.unconstrained` when free-form | `enum`/`const` or a host-anchored `pattern` → hosts copied to `domains` |
 | `token`, `apikey`, `api_key`, `secret`, `password`, `env` | `credentials.readsSecrets` / `readsEnv` | never: credential params always count |
 
 Matching is case-insensitive and also matches common compounds such as `file_path`,
-`targetDir` and `webhookUrl`.
+`targetDir` and `webhookUrl`. A `patternProperties` key counts as a name, and a name that is
+only listed in `required`, declared nowhere, counts as a free-form parameter.
+
+A definition that cannot be analyzed (no object schema, nested too deep, a name listed twice) is
+tier 3 and can be rejected but never approved.
 
 **Constraint width.** A bare `string` is wider than a string with `pattern`, which is
 wider than an `enum`. Moving from `enum` to a bare `string` is a loosening even if

@@ -17,6 +17,11 @@ export const ExecCapabilitySchema = z.object({
   enabled: z.boolean(),
   /** True when input is passed to a shell rather than an argv array. */
   shell: z.boolean(),
+  /**
+   * The fixed commands or arguments the tool is limited to, when its schema pins every one. Absent
+   * when any is free-form, and in records pinned before 0.4.0.
+   */
+  commands: z.array(z.string()).optional(),
 });
 export type ExecCapability = z.infer<typeof ExecCapabilitySchema>;
 

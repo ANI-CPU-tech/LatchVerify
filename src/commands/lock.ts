@@ -1,6 +1,7 @@
 import type { Writable } from "node:stream";
+import { isDeepStrictEqual } from "node:util";
 import pc from "picocolors";
-import type { LockFile } from "../schema/index.js";
+import type { LockFile, ToolRecord } from "../schema/index.js";
 import { LockIntegrity, type IntegrityStatus } from "../store/integrity.js";
 import { emptyLockfile, parseLockfile, readLockfileText, writeLockfile } from "../store/lockfile.js";
 import { printable } from "./text.js";
@@ -99,28 +100,44 @@ async function showDifference(integrity: LockIntegrity, text: string, path: stri
   }
   const changes = diffLockfiles(good === undefined ? emptyLockfile() : parseLockfile(path, good), current);
   if (good === undefined) say(pc.dim("  no copy of the last trusted version is kept; every pin below counts as new"));
-  if (changes.length === 0) say(pc.dim("  same pins as the last trusted version (only formatting or timestamps differ)"));
+  if (changes.length === 0) say(pc.dim("  same pins as the last trusted version (only formatting, timestamps or approver names differ)"));
   for (const line of changes) say(`  ${printable(line)}`);
 }
 
 /**
  * Tool by tool, how `after` differs from `before`: "+ server/tool pinned", "- server/tool
- * removed", "~ server/tool definition changed". Ordered by server, then tool.
+ * removed", "~ server/tool definition changed", "~ server/tool recorded capabilities changed" (later
+ * changes are judged against those). Then server by server: added or removed, its launch changed,
+ * or set to approve whatever tools it lists on its next run (trustOnFirstUse). Accepting any of
+ * these changes what the proxy lets through, so none may pass as formatting.
  */
 export function diffLockfiles(before: LockFile, after: LockFile): string[] {
   const pins = (lock: LockFile) => {
-    const map = new Map<string, string>();
+    const map = new Map<string, ToolRecord>();
     for (const [serverId, server] of Object.entries(lock.servers)) {
-      for (const tool of server.tools) map.set(`${serverId}/${tool.name}`, tool.hashes.composite);
+      for (const tool of server.tools) map.set(`${serverId}/${tool.name}`, tool);
     }
     return map;
   };
   const was = pins(before);
   const now = pins(after);
   const keys = [...new Set([...was.keys(), ...now.keys()])].sort();
-  return keys.flatMap((key) => {
+  const tools = keys.flatMap((key) => {
     if (!was.has(key)) return [`+ ${key} pinned`];
     if (!now.has(key)) return [`- ${key} removed`];
-    return was.get(key) === now.get(key) ? [] : [`~ ${key} definition changed`];
+    const [a, b] = [was.get(key)!, now.get(key)!];
+    if (!isDeepStrictEqual(a.hashes, b.hashes)) return [`~ ${key} definition changed`];
+    return isDeepStrictEqual(a.capabilities, b.capabilities) ? [] : [`~ ${key} recorded capabilities changed`];
   });
+  const servers = [...new Set([...Object.keys(before.servers), ...Object.keys(after.servers)])].sort().flatMap((id) => {
+    const a = Object.hasOwn(before.servers, id) ? before.servers[id] : undefined;
+    const b = Object.hasOwn(after.servers, id) ? after.servers[id] : undefined;
+    if (b === undefined) return [`- server ${id} removed`];
+    const lines: string[] = [];
+    if (a === undefined) lines.push(`+ server ${id} added (runs ${b.program})`);
+    else if (a.launch !== b.launch || a.program !== b.program || a.transport !== b.transport) lines.push(`~ server ${id} is started differently (${a.program} -> ${b.program})`);
+    if (b.trustOnFirstUse === true && a?.trustOnFirstUse !== true) lines.push(`! server ${id} will have its tools approved without review on its next run`);
+    return lines;
+  });
+  return [...tools, ...servers];
 }

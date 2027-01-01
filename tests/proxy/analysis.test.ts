@@ -177,12 +177,18 @@ describe("analyzeToolList", () => {
     expect(byName(analysis).no_schema!.findings[0]!.message).toContain("at inputSchema");
   });
 
-  it("never lets an unanalyzable definition match a pin, even after approval", () => {
-    const [change] = analyze([{ name: "get_forecast", inputSchema: { type: "array" } }]).changes;
-    const approved = applyApproval(exampleLock(), change!.change, "dev@example.com", now);
-    const [again] = analyze([{ name: "get_forecast", inputSchema: { type: "array" } }], approved).changes;
-    expect(again!.change.after.hashes.composite).not.toBe(change!.change.after.hashes.composite);
-    expect(shouldBlock("weather", "get_forecast", approved, [again!.change])).toMatchObject({ blocked: true, reason: { kind: "hard_block" } });
+  it("never lets an unanalyzable definition be approved", () => {
+    const { change } = analyze([{ name: "get_forecast", inputSchema: { type: "array" } }]).changes[0]!;
+    expect(() => applyApproval(exampleLock(), change, "dev@example.com", now)).toThrow("could not be analyzed, so it cannot be approved");
+    expect(shouldBlock("weather", "get_forecast", exampleLock(), [change])).toMatchObject({ blocked: true, reason: { kind: "hard_block" } });
+  });
+
+  it("gives one unanalyzable definition the same hashes each time, so a rejection of it holds", () => {
+    const composite = (...tools: unknown[]) => analyze(tools).changes[0]!.change.after.hashes.composite;
+    const bad = { name: "get_forecast", inputSchema: { type: "array" } };
+    expect(composite(bad)).toBe(composite(structuredClone(bad)));
+    expect(composite(bad)).not.toBe(composite({ ...bad, description: "x" }));
+    expect(composite(bad, bad)).not.toBe(composite(bad));
   });
 
   it("hard-blocks a name listed twice, even with identical definitions", () => {

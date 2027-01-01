@@ -157,6 +157,14 @@ describe("readEvents", () => {
     expect(await readEvents(dir, 0)).toEqual([]);
   });
 
+  it("returns every event when there are fewer than `limit`", async () => {
+    for (let i = 0; i < 3; i++) await appendEvent(dir, { kind: "tools_listed", at, serverId: "s", toolCount: i });
+    for (const limit of [3, 4, 5, 6, 100]) {
+      const events = await readEvents(dir, limit);
+      expect(events.map((event) => (event as { toolCount: number }).toolCount), String(limit)).toEqual([0, 1, 2]);
+    }
+  });
+
   it("counts only valid events toward the limit", async () => {
     await writeFile(join(dir, EVENTS_FILE), [JSON.stringify(listed(0)), JSON.stringify(listed(1)), "garbage", "garbage"].join("\n"));
     expect(await readEvents(dir, 2)).toEqual([listed(0), listed(1)]);

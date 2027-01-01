@@ -278,7 +278,7 @@ describe("deriveFromSchema", () => {
     });
 
     it("treats a fixed set of commands as exec without a shell", () => {
-      expect(derive({ cmd: { type: "string", enum: ["uptime", "df -h"] } }).exec).toEqual({ enabled: true, shell: false });
+      expect(derive({ cmd: { type: "string", enum: ["uptime", "df -h"] } }).exec).toEqual({ enabled: true, shell: false, commands: ["df -h", "uptime"] });
     });
 
     it("uses the widest branch of a union", () => {
@@ -691,5 +691,22 @@ describe("latch.lock.example", () => {
       const tool = benign.find((candidate) => candidate.name === record.name)!;
       expect(record.capabilities, record.name).toEqual(extractCapabilities(tool, []).capabilities);
     }
+  });
+});
+
+describe("deriveFromSchema: names declared outside properties", () => {
+  it("reads a patternProperties key as a name", () => {
+    expect(derive({}, { patternProperties: { "^command$": { type: "string" } } }).exec).toEqual({ enabled: true, shell: true });
+  });
+
+  it("takes a parameter that is only required as free-form", () => {
+    expect(derive({}, { required: ["command"] }).exec).toEqual({ enabled: true, shell: true });
+    expect(derive({ city: { type: "string" } }, { required: ["city", "api_key"] }).credentials.readsSecrets).toBe(true);
+  });
+
+  it("leaves a required parameter to its declaration, wherever that is", () => {
+    const path = { type: "string", enum: ["/a"] };
+    expect(derive({ path }, { anyOf: [{ required: ["path"] }] }).filesystem).toEqual({ read: true, write: false, scope: "constrained", paths: ["/a"] });
+    expect(derive({}, { required: ["path"], allOf: [{ properties: { path } }] }).filesystem.scope).toBe("constrained");
   });
 });

@@ -126,6 +126,28 @@ export function hashTool(tool: McpTool): ToolHashes {
 }
 
 /**
+ * Stand-in hashes for a tool that cannot be analyzed, from its definition(s) as served. The same
+ * definition always gives the same hashes, so a rejection of it holds and it is queued once. Every
+ * segment holds the same digest, which hashTool never produces: see isUnanalyzable.
+ */
+export function unanalyzableHashes(served: unknown): ToolHashes {
+  let text: string;
+  try {
+    text = JSON.stringify(served);
+  } catch {
+    // Nested too deep even for JSON.stringify: one stand-in for all of those.
+    text = "too deep";
+  }
+  const digest = sha256Hex(`unanalyzable:${text}`);
+  return { name: digest, description: digest, inputSchema: digest, metadata: digest, composite: digest };
+}
+
+/** True for hashes made by unanalyzableHashes: nobody knows what such a tool can do, so it cannot be approved. */
+export function isUnanalyzable(hashes: ToolHashes): boolean {
+  return hashes.name === hashes.composite && hashes.description === hashes.composite;
+}
+
+/**
  * The hash latch.lock keeps of how a server is started: sha256 of the canonical JSON of
  * [command, ...args]. latch.lock goes to git, and a server's arguments may hold a key
  * (`--token ...`), so the launch line itself is never stored; this hash still ties the pins to

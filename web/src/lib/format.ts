@@ -18,6 +18,7 @@ const CAPABILITY_WORDS: Record<string, string> = {
   "filesystem.scope": "reach any file path",
   "exec.enabled": "run programs",
   "exec.shell": "run shell commands",
+  "exec.commands": "run any command or argument",
   "network.egress": "make network requests",
   "network.unconstrained": "reach any URL",
   "credentials.readsEnv": "read environment variables",
@@ -32,6 +33,7 @@ export function capabilityLabel(key: string): string {
   if (value === undefined) return key;
   if (kind === "network.domains") return `reach ${value}`;
   if (kind === "filesystem.paths") return `access ${value}`;
+  if (kind === "exec.commands") return `run ${value}`;
   if (kind === "crossServerRefs") return `reference tool ${value}`;
   return key;
 }
@@ -86,12 +88,15 @@ export function explainChange(change: PendingChange): { headline: string; detail
   const tier = TIER_INFO[change.tier];
 
   const subject = change.before === null ? "This tool is new and was never approved." : "This tool changed since it was approved.";
-  const blocked = change.tier >= 2;
+  // A new tool is blocked whatever its tier; only a change to an approved one auto-passes.
+  const isNew = change.before === null;
+  const blocked = change.tier >= 2 || isNew;
   const headline =
     gained.length > 0 ? `It can now ${list(gained)}.`
     : lost.length > 0 && !blocked ? "Its capabilities only narrowed."
     : !blocked ? "Its capabilities did not change."
     : critical > 0 ? `Its capabilities did not change, but its text has ${plural(critical, "critical finding")}.`
+    : isNew ? "It has no capability LatchVerify tracks, but a new tool still needs approval."
     : "Its capabilities did not change, but it still needs review.";
   const tone: Tone = gained.length > 0 || change.tier === 3 ? "destructive" : blocked ? "warning" : "success";
   const details = [subject];
@@ -100,8 +105,8 @@ export function explainChange(change: PendingChange): { headline: string; detail
     details.push(`${plural(change.findings.length, "finding")}${critical > 0 ? `, ${critical} critical` : ""}.`);
   }
   // Tier 2's action reads "blocked until reviewed", which would say "until" twice in this sentence.
-  const verb = change.tier === 2 ? "blocked" : tier.action;
-  details.push(`The proxy ${verb} calls to it${change.tier >= 2 ? " until you approve this definition" : ""}.`);
+  const verb = change.tier === 2 || (isNew && change.tier < 2) ? "blocked" : tier.action;
+  details.push(`The proxy ${verb} calls to it${blocked ? " until you approve this definition" : ""}.`);
   return { headline, details, tone };
 }
 
@@ -149,7 +154,7 @@ function capabilityValues(caps: CapabilitySet): Array<[string, string]> {
   return [
     ["Filesystem", fs.read || fs.write ? `${flags([[fs.read, "read"], [fs.write, "write"]])} (${fs.scope}${fs.paths.length ? `: ${fs.paths.join(", ")}` : ""})` : "no access"],
     ["Network", net.egress ? (net.unconstrained ? "any URL" : net.domains.join(", ") || "egress") : "no access"],
-    ["Shell / exec", caps.exec.enabled ? (caps.exec.shell ? "shell commands" : "programs (argv)") : "no access"],
+    ["Shell / exec", caps.exec.enabled ? (caps.exec.shell ? "shell commands" : caps.exec.commands ? `only: ${caps.exec.commands.join(", ")}` : "programs (argv)") : "no access"],
     ["Credentials", flags([[caps.credentials.readsEnv, "environment"], [caps.credentials.readsSecrets, "secrets"]])],
     ["Cross-server refs", caps.crossServerRefs.join(", ") || "none"],
     [

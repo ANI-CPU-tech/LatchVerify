@@ -259,7 +259,7 @@ export async function findOldBackups(platform: NodeJS.Platform = process.platfor
   return [...found].sort();
 }
 
-/** Keys under which MCP configs keep their server maps, across clients and project files. */
+/** Keys under which MCP configs keep their server maps, across clients and project files. OpenCode's "mcp" has its own entry format. */
 const SERVER_MAP_KEYS = ["mcpServers", "servers", "context_servers"] as const;
 
 /**
@@ -275,8 +275,9 @@ export async function readServersFile(path: string): Promise<Record<string, Clie
   if (!parsed.ok) throw new Error(`${path} is not valid JSON: ${parsed.error}`);
   if (!isPlainObject(parsed.value)) throw new Error(`${path} is not a JSON object`);
   const servers: Record<string, ClientServerEntry> = {};
-  for (const key of SERVER_MAP_KEYS) {
-    for (const [id, entry] of Object.entries(stdioServers(parsed.value[key]))) {
+  const maps = [...SERVER_MAP_KEYS.map((key) => stdioServers(valueAt(parsed.value, [key]))), stdioServers(valueAt(parsed.value, ["mcp"]), "opencode")];
+  for (const map of maps) {
+    for (const [id, entry] of Object.entries(map)) {
       if (!Object.hasOwn(servers, id)) Object.defineProperty(servers, id, { value: unwrapProxy(entry), enumerable: true, writable: true, configurable: true });
     }
   }

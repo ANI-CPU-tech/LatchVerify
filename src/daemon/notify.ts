@@ -33,6 +33,11 @@ function clean(text: string, max: number): string {
 
 const toolName = (serverId: string, tool: string) => `${serverId}/${tool}`;
 
+/** True when calls to the tool wait for this change's review: tier 2 and 3, and every new tool. Other changes auto-pass. */
+export function blocksCalls(change: PendingChange): boolean {
+  return change.tier >= 2 || change.before === null;
+}
+
 /** What a pending change does to its tool, in a few words. */
 function changeSummary(change: PendingChange): string {
   const finding = change.tier === 3 ? change.findings.find((candidate) => candidate.severity === "critical") : undefined;
@@ -45,9 +50,10 @@ function changeSummary(change: PendingChange): string {
 
 /**
  * The notification shown when LatchVerify starts with changes waiting: how many, and the riskiest
- * first. Undefined for an empty queue.
+ * first. Changes that auto-passed are left out. Undefined when nothing is blocked.
  */
-export function pendingSummary(queue: readonly PendingChange[]): DesktopNotification | undefined {
+export function pendingSummary(pending: readonly PendingChange[]): DesktopNotification | undefined {
+  const queue = pending.filter(blocksCalls);
   if (queue.length === 0) return undefined;
   const ordered = [...queue].sort((a, b) => b.tier - a.tier);
   const highRisk = ordered.filter((change) => change.tier === 3).length;
@@ -59,7 +65,7 @@ export function pendingSummary(queue: readonly PendingChange[]): DesktopNotifica
   return { title: clean(title, MAX_TITLE), body: clean(body, MAX_BODY), urgency: highRisk > 0 ? "critical" : "normal" };
 }
 
-/** The notification for a change a proxy just queued. */
+/** The notification for a change a proxy just queued that blocks calls (blocksCalls). */
 export function changeQueued(change: PendingChange): DesktopNotification {
   const name = toolName(change.serverId, change.toolName);
   const what = change.before === null ? "is new" : "changed";

@@ -1,7 +1,7 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { emptyCapabilitySet, extractCapabilities } from "../analyze/capabilities.js";
 import { diffCapabilities, diffHashes, type SegmentChanges } from "../analyze/differ.js";
-import { hashTool, sha256Hex } from "../analyze/hash.js";
+import { hashTool, unanalyzableHashes } from "../analyze/hash.js";
 import { detectPatterns, findImperatives } from "../analyze/patterns.js";
 import { classifyTier } from "../analyze/tiers.js";
 import { detectUnicode } from "../analyze/unicode.js";
@@ -51,8 +51,8 @@ export interface ListAnalysis {
  *
  * Fails closed: a tool that cannot be analyzed (it does not match the MCP tool schema, its
  * schema is too deep or holds values JSON cannot represent, or its name is listed twice) becomes
- * a tier-3 change whose hashes never match any pin, so calls to it stay blocked until the server
- * serves something analyzable. Entries without a usable name are only counted: no call can
+ * a tier-3 change that cannot be approved (isUnanalyzable), so calls to it stay blocked until the
+ * server serves something analyzable. Entries without a usable name are only counted: no call can
  * address them.
  *
  * Returns null when `result` is not an object with a `tools` array.
@@ -82,7 +82,7 @@ export function analyzeToolList(
     const listed = counts.get(name)!;
     const outcome =
       listed > 1
-        ? unanalyzable(context, name, `the tool is listed ${listed} times; a client could call either definition`)
+        ? unanalyzable(context, name, named.filter((tool) => tool.name === name).map((tool) => tool.raw), `the tool is listed ${listed} times; a client could call either definition`)
         : analyzeTool(context, name, raw);
     if (outcome === "unchanged") analysis.unchanged.push(name);
     else analysis.changes.push(outcome);
@@ -104,7 +104,7 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue && issue.path.length > 0 ? ` at ${issue.path.join(".")}` : "";
-    return unanalyzable(context, name, `the definition does not match the MCP tool schema${where}: ${issue?.message ?? "invalid"}`);
+    return unanalyzable(context, name, raw, `the definition does not match the MCP tool schema${where}: ${issue?.message ?? "invalid"}`);
   }
   const tool = parsed.data;
   const before = findRecord(context.lockfile, context.serverId, name) ?? null;
@@ -144,7 +144,7 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
       tool,
     };
   } catch (error) {
-    return unanalyzable(context, name, error instanceof Error ? error.message : String(error));
+    return unanalyzable(context, name, raw, error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -157,11 +157,10 @@ export function servedDescription(text: string): string {
 }
 
 /**
- * A tier-3 change for a tool that could not be analyzed. Its hashes are random, so it can never
- * equal a pinned record and the blocker never treats it as approved.
+ * A tier-3 change for a tool that could not be analyzed, from what the server served for it. Its
+ * hashes stand for that exact definition (unanalyzableHashes) and are never pinned.
  */
-function unanalyzable(context: ToolContext, name: string, problem: string): DetectedChange {
-  const nonce = sha256Hex(`unanalyzable:${randomUUID()}`);
+function unanalyzable(context: ToolContext, name: string, served: unknown, problem: string): DetectedChange {
   const message = `Tool definition could not be analyzed: ${problem}`;
   return {
     change: {
@@ -174,7 +173,7 @@ function unanalyzable(context: ToolContext, name: string, problem: string): Dete
       after: {
         name,
         serverId: context.serverId,
-        hashes: { name: nonce, description: nonce, inputSchema: nonce, metadata: nonce, composite: nonce },
+        hashes: unanalyzableHashes(served),
         capabilities: emptyCapabilitySet(),
         approvedBy: UNAPPROVED,
         approvedAt: context.now.toISOString(),

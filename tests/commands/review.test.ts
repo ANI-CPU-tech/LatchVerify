@@ -451,3 +451,13 @@ describe("runReview --ui", () => {
     await expect(review({ ui: true, port: 0, staticDir, until: Promise.resolve(), onReady: () => {} })).rejects.toThrow("not valid JSON");
   });
 });
+
+describe("renderChange for a new tool", () => {
+  it("says it is blocked, not auto-passed, at tier 0", () => {
+    const lock = LockFileSchema.parse(JSON.parse(readFileSync(new URL("../../latch.lock.example", import.meta.url), "utf8")));
+    const after = lock.servers.weather!.tools[0]!;
+    const fresh: PendingChange = { id: "chg_1", serverId: "weather", toolName: after.name, tier: 0, detectedAt: after.approvedAt, before: null, after, capabilityDelta: { gained: [], lost: [], loosened: [] }, findings: [] };
+    expect(renderChange(fresh, lock)).toContain("blocked until approved");
+    expect(renderChange({ ...fresh, before: after }, lock)).toContain("auto-passed");
+  });
+});
