@@ -56,14 +56,19 @@ export function Review({ selectedId }: { selectedId: string | null }) {
   // An unknown, stale or filtered-out id falls back to the first item, so the selection always exists.
   const selected = shown.find((item) => item.change.id === selectedId) ?? shown[0];
 
+  const position = selected ? shown.indexOf(selected) : -1;
+  const step = (by: number) => {
+    const target = shown[position + by];
+    if (target) navigate({ page: "review", id: target.change.id }, { replace: true });
+  };
+
   // J and K step through the queue from anywhere on the page.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const shortcut = shortcutOf(event);
       if (!selected || (shortcut !== "next" && shortcut !== "previous")) return;
-      const target = shown[shown.indexOf(selected) + (shortcut === "next" ? 1 : -1)];
       event.preventDefault();
-      if (target) navigate({ page: "review", id: target.change.id }, { replace: true });
+      step(shortcut === "next" ? 1 : -1);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -147,15 +152,32 @@ export function Review({ selectedId }: { selectedId: string | null }) {
         />
       )}
 
-      {filterable && items.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label className="sr-only" htmlFor="queue-filter">
-            Filter the queue
-          </label>
-          <input id="queue-filter" type="search" placeholder="Tool, server, finding or tier 3" className={`${inputClass} w-64`} value={filter} onChange={(event) => setFilter(event.target.value)} />
-          <span role="status" className="text-muted-foreground">
-            {filter.trim() === "" ? plural(items.length, "change") : `${shown.length} of ${plural(items.length, "change")}`}
-          </span>
+      {items.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {filterable && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="sr-only" htmlFor="queue-filter">
+                Filter the queue
+              </label>
+              <input id="queue-filter" type="search" placeholder="Tool, server, finding or tier 3" className={`${inputClass} w-64`} value={filter} onChange={(event) => setFilter(event.target.value)} />
+              <span role="status" className="text-muted-foreground">
+                {filter.trim() === "" ? plural(items.length, "change") : `${shown.length} of ${plural(items.length, "change")}`}
+              </span>
+            </div>
+          )}
+          {selected && shown.length > 1 && (
+            <div role="group" aria-label="Step through the queue" className="flex items-center gap-2 text-sm">
+              <button type="button" className={buttonClass("secondary", "sm")} disabled={position === 0} onClick={() => step(-1)} title="Previous change (K)">
+                Previous
+              </button>
+              <button type="button" className={buttonClass("secondary", "sm")} disabled={position === shown.length - 1} onClick={() => step(1)} title="Next change (J)">
+                Next
+              </button>
+              <span className="text-muted-foreground">
+                Change {position + 1} of {shown.length}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {items.length > 0 && shown.length === 0 && (

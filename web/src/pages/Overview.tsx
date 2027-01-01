@@ -3,7 +3,7 @@ import { AlertIcon, ArrowRightIcon, LogIcon, QueueIcon, ServerIcon, ToolCheckIco
 import { TierBadge } from "../components/TierBadge";
 import { Badge, EmptyState, ErrorState, LoadingState, Panel, PanelLink, StatusDot, TONE_TEXT, buttonClass } from "../components/ui";
 import { useData, type Resource } from "../lib/data";
-import { approvedToolCount, dateTime, describeEvent, plural, protection, relativeTime, serverSummaries, type Tone } from "../lib/format";
+import { approvedToolCount, dateTime, describeEvent, plural, protection, relativeTime, uncheckedNotes, serverSummaries, type Tone } from "../lib/format";
 import { href } from "../lib/router";
 import { useCountUp } from "../lib/useCountUp";
 
@@ -91,11 +91,11 @@ export function Overview() {
           <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted">
             <div className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${coverage.open.length > 0 ? "bg-warning" : "bg-success"}`} style={{ width: `${(100 * coverage.protected) / coverage.total}%` }} />
           </div>
-          {coverage.open.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Unchecked: {coverage.open.map((client) => `${client.name} ${client.count}${client.answer === "connected" ? "" : " (not connected)"}`).join(", ")}
+          {uncheckedNotes(coverage.open).map((note) => (
+            <p key={note} className="text-xs text-muted-foreground">
+              {note}
             </p>
-          )}
+          ))}
         </section>
       )}
 

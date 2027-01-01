@@ -369,6 +369,7 @@ export function clientAnswer(answer: ClientReport["answer"]): { label: string; t
  */
 export function clientServerStatus(server: ClientServerState, answer: ClientReport["answer"], summary: ServerSummary | undefined): { label: string; tone: Tone; detail: string } {
   if (!server.linked) {
+    if (answer === "connected" && server.id.startsWith("-")) return { label: "Not linked", tone: "warning", detail: "Its name starts with \"-\", which latch would read as an option. Rename it in the client's config." };
     return answer === "connected"
       ? { label: "Not linked", tone: "warning", detail: "LatchVerify links it on its next sync, unless another client starts a server of this name with a different command, or latch.lock pinned it with another launch: then give it another name." }
       : { label: "Not protected", tone: "neutral", detail: "The client starts it directly. Connect the client to put it behind latch." };
@@ -406,6 +407,13 @@ export function protection(report: ClientsReport): { total: number; protected: n
   });
   const sum = (key: "total" | "count") => clients.reduce((all, client) => all + client[key], 0);
   return { total: sum("total"), protected: sum("total") - sum("count"), open: clients.filter((client) => client.count > 0).map(({ name, count, answer }) => ({ name, count, answer })) };
+}
+
+/** What protection() leaves open, clients the user has not connected apart from servers a connected client keeps unchecked. */
+export function uncheckedNotes(open: ReturnType<typeof protection>["open"]): string[] {
+  const names = (clients: typeof open) => clients.map((client) => `${client.name} (${client.count})`).join(", ");
+  const [connected, others] = [open.filter((client) => client.answer === "connected"), open.filter((client) => client.answer !== "connected")];
+  return [...(others.length > 0 ? [`Not connected: ${names(others)}`] : []), ...(connected.length > 0 ? [`Connected, with servers left unchecked: ${names(connected)}`] : [])];
 }
 
 /** Events as JSON Lines, the format of .latch/events.jsonl itself. */

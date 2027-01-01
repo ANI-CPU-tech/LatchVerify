@@ -19,6 +19,8 @@
 - **Keyboard shortcuts**: `/` goes to the page's search, `J` and `K` step through the Review Queue, `?` lists them all. No key approves or rejects.
 - **Filter the Review Queue** by tool, server, finding or tier once it holds five changes.
 - **Connect all** on the MCP Servers page connects every client not asked about yet.
+- **FOSS Edition theme**, for MangaloreFOSS, FOSS United Mangalore's event: its poster's sand, aqua and ink over a beach with a clock-tower building, coconut palms, shells and surf.
+- **Previous and Next** buttons in the Review Queue, with your place in it, and theme previews that show each theme's landscape.
 - **Copy** buttons on commands and JSON, **Export** on the Audit Log (the filtered events, as JSON Lines), and the number of waiting changes in the tab title.
 
 ### Fixed
@@ -28,6 +30,8 @@
 - `latch review` and the Review Queue say a new tool is blocked until approved, whatever its tier, instead of "auto-passed".
 - A client config that names a server twice is reported instead of edited: the edit went into the copy the client ignores, so the server looked protected and was not.
 - `latch verify --config` reads OpenCode configs.
+- The MCP Servers page says why a server whose name starts with `-` is not linked.
+- The Review Queue count stays readable while its page is open.
 
 ## 0.3.0 - 2027-01-01
 

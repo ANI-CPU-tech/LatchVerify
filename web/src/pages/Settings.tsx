@@ -25,18 +25,19 @@ function ThemePreview({ theme }: { theme: ThemeId }) {
         <div className="h-1.5 rounded-sm bg-muted-foreground/30" />
         <div className="h-1.5 rounded-sm bg-muted-foreground/30" />
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-1.5">
-        <div className="flex gap-1">
+      <div className="relative flex flex-1 flex-col gap-1.5 bg-gradient-to-b from-art-sky to-art-horizon p-1.5">
+        <PixelLandscape {...sceneFor(theme)} className="still-art absolute inset-x-0 bottom-0 h-3/4 w-full" />
+        <div className="relative flex gap-1">
           <div className="h-4 flex-1 rounded-sm border bg-card" />
           <div className="h-4 flex-1 rounded-sm border border-destructive/40 bg-destructive/10" />
           <div className="h-4 flex-1 rounded-sm border bg-card" />
         </div>
-        <div className="flex flex-1 gap-1">
-          <div className="flex-1 rounded-sm border bg-card p-1">
+        <div className="relative flex gap-1">
+          <div className="h-5 w-1/2 rounded-sm border bg-card p-1">
             <div className="h-1 w-3/4 rounded-sm bg-foreground/70" />
             <div className="mt-1 h-1 w-1/2 rounded-sm bg-muted-foreground/50" />
           </div>
-          <div className="w-1/3 rounded-sm bg-terminal p-1">
+          <div className="h-5 w-1/4 rounded-sm bg-terminal p-1">
             <div className="h-1 w-3/4 rounded-sm bg-terminal-accent" />
             <div className="mt-1 h-1 w-1/2 rounded-sm bg-terminal-foreground/70" />
           </div>

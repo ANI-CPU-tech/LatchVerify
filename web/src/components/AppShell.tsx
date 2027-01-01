@@ -42,7 +42,7 @@ function QueueCount() {
       {highRisk && <span aria-hidden="true" className="absolute inset-0 rounded-sm bg-destructive opacity-60 motion-safe:animate-ping" />}
       <span
         key={count}
-        className={`relative rounded-sm px-1.5 font-mono text-xs motion-safe:animate-[nav-pop_0.4s_ease-out] ${highRisk ? "bg-destructive text-destructive-foreground" : "bg-muted text-foreground"}`}
+        className={`relative rounded-sm px-1.5 ring-1 ring-card font-mono text-xs motion-safe:animate-[nav-pop_0.4s_ease-out] ${highRisk ? "bg-destructive text-destructive-foreground" : "bg-muted text-foreground"}`}
         aria-label={`${count} pending`}
       >
         {count}

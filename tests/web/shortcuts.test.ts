@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { LatchEventSchema, LockFileSchema, type ClientsReport, type PendingChange } from "../../src/schema/index.js";
-import { changeMatches, eventLines, pageTitle, protection } from "../../web/src/lib/format.js";
+import { changeMatches, eventLines, clientServerStatus, pageTitle, protection, uncheckedNotes } from "../../web/src/lib/format.js";
 import { shortcutFor } from "../../web/src/lib/shortcuts.js";
 
 const press = (key: string, extra = {}) => shortcutFor({ key, altKey: false, ctrlKey: false, metaKey: false, typing: false, ...extra });
@@ -39,6 +39,17 @@ describe("quality-of-life helpers", () => {
       ],
     };
     expect(protection(report)).toEqual({ total: 5, protected: 3, open: [{ name: "Cursor", count: 1, answer: "connected" }, { name: "Zed", count: 1, answer: "unasked" }] });
+  });
+
+  it("groups what is unchecked by whether the client is connected", () => {
+    const open = [{ name: "Cursor", count: 1, answer: "connected" as const }, { name: "Zed", count: 2, answer: "unasked" as const }, { name: "Cline", count: 1, answer: "declined" as const }];
+    expect(uncheckedNotes(open)).toEqual(["Not connected: Zed (2), Cline (1)", "Connected, with servers left unchecked: Cursor (1)"]);
+    expect(uncheckedNotes([])).toEqual([]);
+  });
+
+  it("says why a server named like an option is not linked", () => {
+    const server = { id: "-dash", program: "npx", linked: false, pin: "absent" as const, tools: 0 };
+    expect(clientServerStatus(server, "connected", undefined).detail).toContain('starts with "-"');
   });
 
   it("titles the tab with the waiting changes, and exports events as JSON Lines", () => {

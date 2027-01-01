@@ -31,7 +31,7 @@ export type ArtColor = (typeof ART_COLORS)[number];
 export type ArtTime = "day" | "night";
 
 /** Each theme's special touch, drawn on top of the shared scene. */
-export const ART_EXTRAS = ["balloon", "sailboat", "geese", "fireflies", "snowfall", "deer"] as const;
+export const ART_EXTRAS = ["balloon", "sailboat", "geese", "fireflies", "snowfall", "deer", "coast"] as const;
 export type ArtExtra = (typeof ART_EXTRAS)[number];
 
 /** Layers in paint order. A layer that is empty in a scene is left out of it. */
@@ -55,6 +55,9 @@ export const ART_LAYERS = [
   "deer-a",
   "deer-b",
   "front",
+  "surf-a",
+  "surf-b",
+  "coast",
   "window",
   "smoke-a",
   "smoke-b",
@@ -593,7 +596,80 @@ function deer(on: Painter) {
   }
 }
 
-const EXTRAS: Record<ArtExtra, (on: Painter, night: boolean) => void> = { balloon, sailboat, geese, fireflies, snowfall, deer };
+/** A beach for the MangaloreFOSS theme: a sandbank with a tiered clock-tower building, coconut palms, shells and surf. */
+function coast(on: Painter) {
+  const set = on("coast");
+  const [left, right] = [314, 420];
+  const mid = (left + right) / 2;
+  const sand = (x: number) => Math.round(92 - 4 * Math.sqrt(Math.max(0, 1 - ((x - mid) / (mid - left)) ** 2)));
+  for (let x = left; x <= right; x++) {
+    for (let y = sand(x); y < HEIGHT; y++) set(x, y, hash(x * 977 + y, 701) > 0.88 ? "near" : "glow");
+  }
+  // Foam around the sand, in two outlines shown in turn, so the surf washes in and out.
+  for (const [layer, out] of [["surf-a", 0], ["surf-b", 3]] as const) {
+    const foam = on(layer);
+    for (let y = 91; y < HEIGHT; y++) {
+      for (let i = 1; i <= 5 + out; i++) {
+        if (i > 3 + out && hash(i * 31 + y, 702) > 0.5) continue;
+        foam(left - i + (HEIGHT - y), y, "snow");
+        foam(right + i - (HEIGHT - y), y, "snow");
+      }
+    }
+  }
+
+  const [cx, base] = [366, sand(366)];
+  const row = (up: number, half: number, color: ArtColor) => {
+    for (let dx = -half; dx <= half; dx++) set(cx + dx, base - up, dx > half * 0.55 && color === "snow" ? "snow-shade" : color);
+  };
+  /** One storey: pale walls with a row of windows, under a dark roof that overhangs and narrows. */
+  const storey = (up: number, half: number, height: number, roof: number) => {
+    for (let r = 0; r < height; r++) row(up + r, half, "snow");
+    for (let dx = -half + 2; dx <= half - 2; dx += 3) for (let r = 1; r < height - 1; r++) set(cx + dx, base - up - r, "mid-shade");
+    for (let r = 0; r < roof; r++) row(up + height + r, half + 2 - r * 2, r === 0 ? "tree" : r % 2 ? "mid-shade" : "mid");
+    return up + height + roof;
+  };
+  let up = storey(0, 27, 6, 3);
+  up = storey(up, 18, 4, 3);
+  // The tower: plain walls with a round clock, a flared roof, then a small lantern and its finial.
+  for (let r = 0; r < 12; r++) row(up + r, 5, "snow");
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (dx * dx + dy * dy <= 10) set(cx + dx, base - up - 6 - dy, "tree");
+  for (const [dx, dy] of [[0, 0], [0, 1], [0, 2], [1, 0]] as const) set(cx + dx, base - up - 6 - dy, "snow");
+  up += 12;
+  [7, 6, 4].forEach((half, r) => row(up + r, half, r === 0 ? "tree" : "mid-shade"));
+  for (let r = 3; r < 6; r++) row(up + r, 2, r === 4 ? "mid-shade" : "snow");
+  [4, 3, 1, 0, 0].forEach((half, r) => row(up + 6 + r, half, "tree"));
+  // A door under a pediment, in the middle of the ground floor.
+  for (let r = 0; r < 4; r++) for (let dx = -2; dx <= 2; dx++) set(cx + dx, base - r, Math.abs(dx) === 2 ? "snow" : "tree");
+
+  // Coconut palms: leaning trunks, drooping fronds, a few nuts under the crown.
+  for (const [px, h, lean] of [[326, 25, -5], [403, 28, 5], [410, 19, 4]] as const) {
+    const ground = sand(px);
+    for (let r = 0; r <= h; r++) {
+      const x = px + Math.round(lean * (r / h) ** 1.6);
+      set(x, ground - r, "tree");
+      if (r < h * 0.6) set(x + 1, ground - r, "tree");
+    }
+    const [x0, y0] = [px + lean, ground - h];
+    for (const [reach, rise] of [[9, 1], [8, 4], [5, 6], [-9, 1], [-8, 4], [-5, 6]] as const) {
+      const steps = Math.abs(reach);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const [x, y] = [x0 + Math.sign(reach) * i, y0 - Math.round(rise * 3.8 * t * (1 - t) - 3.5 * t * t)];
+        set(x, y, "tree");
+        if (i > 1 && i < steps) set(x, y + 1, i % 2 ? "tree" : "mid-shade");
+      }
+    }
+    for (const dx of [-1, 1]) set(x0 + dx, y0 + 1, "sun");
+  }
+  // Scallop shells: a ribbed fan on a small hinge.
+  for (const x of [334, 391]) {
+    [1, 2, 3, 3, 2].forEach((half, r) => {
+      for (let dx = -half; dx <= half; dx++) set(x + dx, HEIGHT - 2 - r, dx % 2 === 0 ? "sun" : "cloud");
+    });
+  }
+}
+
+const EXTRAS: Record<ArtExtra, (on: Painter, night: boolean) => void> = { balloon, sailboat, geese, fireflies, snowfall, deer, coast };
 
 /** A grid of pixels as horizontal runs of one color. */
 function toLayer(name: ArtLayer, grid: Grid, width: number, height: number): PixelLayer {

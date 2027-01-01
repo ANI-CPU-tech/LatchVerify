@@ -286,7 +286,8 @@ poses are hidden by default, so the still scene is complete. Each theme names it
 in `themes.ts` (`art`): Default Light a balloon, Warm Retro a sailboat, Sunset sun rays and
 geese (the rays thin out along their length, toward the top and the fan's edges), Terminal
 Dark fireflies and a shooting star, Minimal snowfall, Forest Green a stag and
-lake mist. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
+lake mist, FOSS Edition (for MangaloreFOSS, FOSS United Mangalore's yearly event) a beach
+after its poster: a clock-tower building, coconut palms, shells and surf; no logo is copied. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
 `AppShell` shows it as a fixed backdrop behind the content column on every page (the sidebar
 stays plain): the art whole at the bottom, its sky stretched to the top as a gradient
 (`--art-sky` to `--art-horizon`), with `starrySky()` stars at night. `PixelLandscape.tsx` draws
