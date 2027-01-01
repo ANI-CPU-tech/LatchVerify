@@ -1,4 +1,4 @@
-import { ART_COLORS, landscape, starrySky, type ArtColor, type ArtExtra, type ArtTime, type PixelArt } from "./landscape";
+import { ART_COLORS, bannerPlane, landscape, starrySky, type ArtColor, type ArtExtra, type ArtTime, type PixelArt } from "./landscape";
 
 type SvgArt = { width: number; height: number; layers: Array<{ name: string; paths: Array<[ArtColor, string]> }> };
 
@@ -54,4 +54,9 @@ export function PixelLandscape({ time = "day", extra = null, className = "" }: {
 /** Stars for the sky above the night landscape; sized like it so the two line up. */
 export function StarrySky({ className = "" }: { className?: string }) {
   return <PixelSvg art={scene("stars", starrySky)} className={className} />;
+}
+
+/** The FOSS Edition theme's hidden plane and its banner. */
+export function PlaneArt({ className = "" }: { className?: string }) {
+  return <PixelSvg art={scene("plane", bannerPlane)} className={className} />;
 }

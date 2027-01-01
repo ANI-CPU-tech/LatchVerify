@@ -6,6 +6,7 @@ import { sceneFor } from "../lib/themes";
 import { NAV_OPEN_DELAY_MS, navKeyTarget } from "../lib/nav";
 import { href, type Page } from "../lib/router";
 import { FlaskIcon, GitIcon, TerminalIcon, HomeIcon, LogIcon, QueueIcon, RefreshIcon, ServerIcon, SettingsIcon, ToolCheckIcon } from "./icons";
+import { BannerPlane, useBannerPlane } from "./BannerPlane";
 import { ShortcutHelp } from "./ShortcutHelp";
 import { StatusDot, buttonClass } from "./ui";
 
@@ -152,6 +153,7 @@ export function AppShell({ current, children }: { current: Page; children: React
   const { api, busy, reload } = useData();
   const { theme } = useTheme();
   const scene = sceneFor(theme);
+  const plane = useBannerPlane(theme === "foss");
   const status = API_STATUS[api];
   return (
     <div className="flex min-h-screen flex-col">
@@ -177,6 +179,7 @@ export function AppShell({ current, children }: { current: Page; children: React
               alt=""
               width={24}
               height={24}
+              onClick={plane.tap}
               className="h-6 w-6 [filter:drop-shadow(0_0_1px_hsl(var(--foreground)/0.7))] [image-rendering:pixelated]"
             />
             <span className="font-display text-lg font-bold tracking-tight">LatchVerify</span>
@@ -205,6 +208,8 @@ export function AppShell({ current, children }: { current: Page; children: React
           <NavLinks current={current} layout="strip" />
         </nav>
       </header>
+
+      <BannerPlane flight={plane.flight} />
 
       <div className="flex flex-1">
         <aside className="hidden w-56 shrink-0 border-r bg-sidebar md:block">

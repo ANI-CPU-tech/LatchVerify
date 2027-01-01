@@ -69,6 +69,10 @@ export const ART_LAYERS = [
   "birds-far",
   "birds-a",
   "birds-b",
+  "plane-a",
+  "plane-b",
+  "plane-c",
+  "plane-d",
 ] as const;
 export type ArtLayer = (typeof ART_LAYERS)[number];
 
@@ -821,4 +825,78 @@ export function starrySky(): PixelArt {
     }
   }
   return { width: WIDTH, height, layers: names.map((name, i) => toLayer(name, grids[i]!, WIDTH, height)) };
+}
+
+/** Capitals for the plane's banner, five pixels by seven. */
+const LETTERS: Record<string, string[]> = {
+  M: ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+  A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  N: ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"],
+  G: [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
+  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+  O: [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  F: ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+  S: [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+};
+export const BANNER_TEXT = "MANGALORE FOSS";
+/** Where its first letter starts, clear of the swallowtail. */
+export const BANNER_LEFT = 9;
+
+/** A biplane flying right: t outline, w white body, a aqua wings, o coral stripe and the pilot's scarf, p face. */
+const PLANE = [
+  "...........tttttttttttttt.......",
+  "...........taaaaaaaaaaaat.......",
+  "...........tttttttttttttt.......",
+  "ttt..........t...ttt...t........",
+  "twat.........t.ootttt..t........",
+  "twwat........t..ootpt..t...ttt..",
+  "twwwattttttttttttttttttttttwwwt.",
+  "tawwwwwwwwwwwwwwwwwwwwwwwwtwwwwt",
+  "toooooooooooooooooooooooootoooot",
+  "tttwwwwwwwwwwwwwwwwwwwwwwwtwwwwt",
+  "..ttttwwwtttttttttttttttwwtwwtt.",
+  "......tttttaaaaaaaaaaaaattttt...",
+  "..........ttttttttttttttt.......",
+  "............t........t..........",
+  "...........ttt......ttt.........",
+  "..........ttwtt....ttwtt........",
+  "...........ttt......ttt.........",
+];
+const PLANE_COLORS: Record<string, ArtColor> = { t: "tree", w: "snow", a: "mid", o: "sun", p: "cloud" };
+/** The frames the banner ripples through, and how far the propeller reaches in each. */
+const PLANE_FRAMES = [["plane-a", 6], ["plane-b", 3], ["plane-c", 1], ["plane-d", 4]] as const;
+
+/** The hidden plane towing BANNER_TEXT: the banner ripples, more toward its free end, and the propeller turns. */
+export function bannerPlane(): PixelArt {
+  const length = BANNER_TEXT.length * 6 + BANNER_LEFT + 2;
+  const rope = 9;
+  const [width, height, tall] = [length + rope + PLANE[0]!.length + 1, 19, 13];
+  const layers = PLANE_FRAMES.map(([name, reach], f) => {
+    const grid: Grid = new Array(width * height).fill(null);
+    const set = (x: number, y: number, color: ArtColor) => {
+      if (x >= 0 && x < width && y >= 0 && y < height) grid[y * width + x] = color;
+    };
+    const middle = (tall - 1) / 2;
+    for (let x = 0; x < length; x++) {
+      // Each letter moves as a whole, so the text stays legible.
+      const cell = Math.floor((x - BANNER_LEFT + 1) / 6);
+      const dy = 3 + Math.round(1.9 * (1 - (cell * 6) / length) * Math.sin(cell * 0.55 + (f * Math.PI) / 2));
+      for (let y = 0; y < tall; y++) {
+        const cut = middle - Math.abs(y - middle);
+        if (x < cut) continue;
+        const letter = LETTERS[BANNER_TEXT[Math.floor((x - BANNER_LEFT) / 6)] ?? ""];
+        const ink = letter?.[y - 3]?.[(x - BANNER_LEFT) % 6] === "#";
+        const edge = y === 0 || y === tall - 1 || x === length - 1 || x === cut;
+        set(x, y + dy, ink || edge ? "tree" : y === 1 || y === tall - 2 ? "sun" : "snow");
+      }
+    }
+    // Two lines from the banner's corners meet at the plane's tail.
+    for (let i = 0; i < rope; i++) for (const side of [-1, 1]) set(length + i, 9 + Math.round(side * 4 * (1 - i / (rope - 1))), "tree");
+    PLANE.forEach((line, y) => [...line].forEach((c, x) => c !== "." && set(length + rope + x, y + 1, PLANE_COLORS[c]!)));
+    for (let dy = -reach; dy <= reach; dy++) set(width - 1, 9 + dy, "tree");
+    return toLayer(name, grid, width, height);
+  });
+  return { width, height, layers };
 }

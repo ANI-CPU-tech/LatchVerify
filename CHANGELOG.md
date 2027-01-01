@@ -19,7 +19,7 @@
 - **Keyboard shortcuts**: `/` goes to the page's search, `J` and `K` step through the Review Queue, `?` lists them all. No key approves or rejects.
 - **Filter the Review Queue** by tool, server, finding or tier once it holds five changes.
 - **Connect all** on the MCP Servers page connects every client not asked about yet.
-- **FOSS Edition theme**, for MangaloreFOSS, FOSS United Mangalore's event: its poster's sand, aqua and ink over its own scene, where hills come down to a bay at sunset, with a clock-tower building on the beach, palms, shells and a fishing boat.
+- **FOSS Edition theme**, for MangaloreFOSS, FOSS United Mangalore's event: its poster's sand, aqua and ink over its own scene, where hills come down to a bay at sunset, with a clock-tower building on the beach, palms, shells and a fishing boat. It hides an easter egg.
 - **Previous and Next** buttons in the Review Queue, with your place in it, and theme previews that show each theme's landscape.
 - **Copy** buttons on commands and JSON, **Export** on the Audit Log (the filtered events, as JSON Lines), and the number of waiting changes in the tab title.
 

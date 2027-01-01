@@ -288,7 +288,9 @@ geese (the rays thin out along their length, toward the top and the fan's edges)
 Dark fireflies and a shooting star, Minimal snowfall, Forest Green a stag and
 lake mist, FOSS Edition (for MangaloreFOSS, FOSS United Mangalore's yearly event) its own
 scene in place of the lake (`coast`), in its poster's colors: headlands down to a bay, the sun over the
-sea, a wave round the beach, a clock-tower building, palms, shells and a boat; no logo is copied. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
+sea, a wave round the beach, a clock-tower building, palms, shells and a boat; no logo is copied.
+Its easter egg (`components/BannerPlane.tsx`, `lib/easterEgg.ts`): typing "foss" or five taps or clicks on the header's padlock flies a plane towing a
+MANGALORE FOSS banner, once, `aria-hidden` and unclickable. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
 `AppShell` shows it as a fixed backdrop behind the content column on every page (the sidebar
 stays plain): the art whole at the bottom, its sky stretched to the top as a gradient
 (`--art-sky` to `--art-horizon`), with `starrySky()` stars at night. `PixelLandscape.tsx` draws

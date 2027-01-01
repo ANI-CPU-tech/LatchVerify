@@ -406,6 +406,9 @@
 .art-fireflies-b,
 .art-shooting-star,
 .art-surf-b,
+.art-plane-b,
+.art-plane-c,
+.art-plane-d,
 .art-deer-b {
   opacity: 0;
 }
@@ -491,6 +494,54 @@
   }
   .art-deer-b {
     animation: art-graze 9s steps(1) -4.5s infinite;
+  }
+  /* The hidden plane (components/BannerPlane.tsx) crosses once; its length is FLIGHT_MS in lib/easterEgg.ts. */
+  .banner-plane {
+    animation: plane-cross 16s linear both;
+  }
+  .banner-plane > svg {
+    animation: plane-bob 3.2s ease-in-out infinite alternate;
+  }
+  /* Four frames, each shown for a quarter of the cycle in turn. */
+  .art-plane-a,
+  .art-plane-b,
+  .art-plane-c,
+  .art-plane-d {
+    animation: plane-frame 0.64s steps(1) infinite;
+  }
+  .art-plane-b {
+    animation-delay: -0.48s;
+  }
+  .art-plane-c {
+    animation-delay: -0.32s;
+  }
+  .art-plane-d {
+    animation-delay: -0.16s;
+  }
+  @keyframes plane-frame {
+    0% {
+      opacity: 1;
+    }
+    25%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes plane-bob {
+    from {
+      transform: translateY(-5px) rotate(-0.8deg);
+    }
+    to {
+      transform: translateY(5px) rotate(0.8deg);
+    }
+  }
+  @keyframes plane-cross {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100vw);
+    }
   }
   /* Surf washes up the sand and back. */
   .art-surf-b {
@@ -644,6 +695,13 @@
     70% {
       opacity: 0.88;
     }
+  }
+}
+
+/* Without motion the hidden plane is shown still, in the middle. */
+@media (prefers-reduced-motion: reduce) {
+  .banner-plane {
+    margin-inline: auto;
   }
 }
 
