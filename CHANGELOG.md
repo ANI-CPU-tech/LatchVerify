@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 - 2027-01-01
+
+### Security
+- **A server can no longer slip a tool list past the checks by answering with a different form of the request's id.** A client takes `"1"` as the answer to its request `1`, but the proxy did not, and forwarded that list unchecked, hidden instructions included. Answers without a version tag or with an extra `method` are checked too. Calls to the changed tools were still blocked.
+- **Loosening a fixed list of commands or arguments needs review.** A tool limited to certain commands could gain others, or accept any argument, and pass as a text change. Tools pinned before 0.4.0 get this check once they are next approved, because their records do not hold the list.
+- **Parameters declared only through `patternProperties` or `required` count as capabilities.** A tool could take a `command` that way without showing as able to run programs.
+- **`latch lock status` and `latch lock accept` show every edit that matters.** A changed start command, changed recorded capabilities, and a server set to approve its tools without review were reported as "only formatting or timestamps differ".
+
+### Fixed
+- **The Audit Log no longer hides events while it is short.** With fewer events than the page asks for, the oldest ones were left out.
+- **A tool definition that cannot be analyzed is queued once, and stays rejected.** It came back as a new change every time the server listed its tools. It can no longer be approved, which never had a lasting effect.
+- **No notification says calls are blocked for a change that passed on its own** (tiers 0 and 1 of an approved tool).
+- `latch review` and the Review Queue say a new tool is blocked until approved, whatever its tier, instead of "auto-passed".
+- A client config that names a server twice is reported instead of edited: the edit went into the copy the client ignores, so the server looked protected and was not.
+- `latch verify --config` reads OpenCode configs.
+
 ## 0.3.0 - 2027-01-01
 
 ### Security
