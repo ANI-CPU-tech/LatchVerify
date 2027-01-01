@@ -222,6 +222,7 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
   reloads them all.
 - `lib/api.ts` validates every response with the shared zod schemas
   (`src/schema/event.ts` holds the event log schema for this reason).
+- Overview's headline is `components/StatusHero.tsx`; `overallStatus` (`lib/format.ts`) picks it and says "All clear" only when every source has loaded. Its art never sits behind text.
 - Shortcuts: `lib/shortcuts.ts` (pure rules and the help's list), `lib/shortcutEvent.ts` (DOM side), `components/ShortcutHelp.tsx`
   (`/` focuses the page's search input, `?` opens the help); the Review page handles J and K. No shortcut may approve or reject.
 - `lib/format.ts` holds the pure view logic (plain-language explanations, server

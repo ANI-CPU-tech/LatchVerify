@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { AlertIcon, ArrowRightIcon, LogIcon, QueueIcon, ServerIcon, ToolCheckIcon } from "../components/icons";
+import { StatusHero } from "../components/StatusHero";
 import { TierBadge } from "../components/TierBadge";
-import { Badge, EmptyState, ErrorState, LoadingState, Panel, PanelLink, StatusDot, TONE_TEXT, buttonClass } from "../components/ui";
+import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, PanelLink, StatusDot, TONE_TEXT } from "../components/ui";
 import { useData, type Resource } from "../lib/data";
-import { approvedToolCount, dateTime, describeEvent, plural, protection, relativeTime, uncheckedNotes, serverSummaries, type Tone } from "../lib/format";
+import { approvedToolCount, dateTime, describeEvent, protection, relativeTime, serverSummaries, type Tone } from "../lib/format";
 import { href } from "../lib/router";
 import { useCountUp } from "../lib/useCountUp";
 
@@ -44,60 +45,16 @@ export function Overview() {
 
   return (
     <>
-      <header>
-        <h1 className="font-display text-3xl font-bold tracking-tight">Overview</h1>
-        <p className="mt-1 text-sm text-muted-foreground">MCP tool definitions checked against latch.lock, from this machine's proxy state.</p>
-      </header>
+      <PageHeader title="Overview" description="MCP tool definitions checked against latch.lock, from this machine's proxy state." />
 
-      {highRisk.length > 0 && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 p-4">
-          <span className="text-2xl text-destructive">
-            <AlertIcon />
-          </span>
-          <div className="min-w-0 flex-1 basis-56">
-            <p className="font-semibold text-destructive">
-              {highRisk.length === 1 ? "1 high-risk change is" : `${highRisk.length} high-risk changes are`} hard-blocked
-            </p>
-            <p className="text-sm text-foreground">
-              {highRisk
-                .slice(0, 3)
-                .map((item) => `${item.change.serverId}/${item.change.toolName}`)
-                .join(", ")}
-              {highRisk.length > 3 ? ", ..." : ""}: calls are refused until a reviewer decides.
-            </p>
-          </div>
-          <a href={href({ page: "review", id: highRisk[0]!.change.id })} className={buttonClass("danger")}>
-            Review now
-            <ArrowRightIcon />
-          </a>
-        </div>
-      )}
+      <StatusHero queue={queue?.map((item) => item.change) ?? null} coverage={coverage} failed={pending.status === "error" || clients.status === "error"} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <Metric label="Pending reviews" value={queue?.length ?? null} link={href({ page: "review", id: null })} icon={<QueueIcon />} tone={queue?.length ? "warning" : "neutral"} />
-        <Metric label="High-risk (tier 3) pending" value={queue ? highRisk.length : null} link={href({ page: "review", id: highRisk[0]?.change.id ?? null })} icon={<AlertIcon />} tone={highRisk.length ? "destructive" : "neutral"} />
-        <Metric label="Approved tools in latch.lock" value={lock ? approvedToolCount(lock) : null} link={href({ page: "tools", server: null })} icon={<ToolCheckIcon />} />
-        <Metric label="Servers in latch.lock" value={lock ? Object.keys(lock.servers).length : null} link={href({ page: "servers" })} icon={<ServerIcon />} />
+        <Metric label="High risk (tier 3)" value={queue ? highRisk.length : null} link={href({ page: "review", id: highRisk[0]?.change.id ?? null })} icon={<AlertIcon />} tone={highRisk.length ? "destructive" : "neutral"} />
+        <Metric label="Approved tools" value={lock ? approvedToolCount(lock) : null} link={href({ page: "tools", server: null })} icon={<ToolCheckIcon />} />
+        <Metric label="Pinned servers" value={lock ? Object.keys(lock.servers).length : null} link={href({ page: "servers" })} icon={<ServerIcon />} />
       </div>
-
-      {coverage && coverage.total > 0 && (
-        <section aria-label="Protection on this machine" className="space-y-2 rounded-lg border bg-card-glass p-4 shadow-card backdrop-blur-sm">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <p className="text-sm font-medium">
-              {coverage.protected === coverage.total ? `All ${plural(coverage.total, "server")} on this machine run behind LatchVerify` : `${coverage.protected} of ${plural(coverage.total, "server")} on this machine run behind LatchVerify`}
-            </p>
-            <PanelLink href={href({ page: "servers" })}>{coverage.open.length > 0 ? "See which" : "Manage"}</PanelLink>
-          </div>
-          <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-muted">
-            <div className={`h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none ${coverage.open.length > 0 ? "bg-warning" : "bg-success"}`} style={{ width: `${(100 * coverage.protected) / coverage.total}%` }} />
-          </div>
-          {uncheckedNotes(coverage.open).map((note) => (
-            <p key={note} className="text-xs text-muted-foreground">
-              {note}
-            </p>
-          ))}
-        </section>
-      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Panel title="Recent activity" icon={<LogIcon />} action={<PanelLink href={href({ page: "audit" })}>View all</PanelLink>} bodyClassName="">

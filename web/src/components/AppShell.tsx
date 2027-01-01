@@ -8,6 +8,7 @@ import { href, type Page } from "../lib/router";
 import { FlaskIcon, GitIcon, TerminalIcon, HomeIcon, LogIcon, QueueIcon, RefreshIcon, ServerIcon, SettingsIcon, ToolCheckIcon } from "./icons";
 import { BannerPlane, useBannerPlane } from "./BannerPlane";
 import { ShortcutHelp } from "./ShortcutHelp";
+import { ThemeSwatches } from "./ThemeSwatches";
 import { StatusDot, buttonClass } from "./ui";
 
 /** The sections. `devOnly` ones show only in development mode (GET /api/info). */
@@ -213,9 +214,15 @@ export function AppShell({ current, children }: { current: Page; children: React
 
       <div className="flex flex-1">
         <aside className="hidden w-56 shrink-0 border-r bg-sidebar md:block">
-          <nav aria-label="Sections" className="sticky top-14 p-3">
-            <NavLinks current={current} layout="sidebar" />
-          </nav>
+          <div className="sticky top-14 flex h-[calc(100vh-3.5rem)] flex-col justify-between gap-6 overflow-y-auto p-3">
+            <nav aria-label="Sections">
+              <NavLinks current={current} layout="sidebar" />
+            </nav>
+            <div className="space-y-2 px-2 pb-2">
+              <p className="text-xs text-muted-foreground">Theme</p>
+              <ThemeSwatches />
+            </div>
+          </div>
         </aside>
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-6xl space-y-6">{children}</div>

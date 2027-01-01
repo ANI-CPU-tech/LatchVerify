@@ -168,9 +168,7 @@ function ClientPanel({ client, summaries, onChanged }: { client: ClientReport; s
         </ul>
         {!connected && (
           <p className="text-sm text-muted-foreground">
-            {client.answer === "unasked" ? "LatchVerify found this client but has not touched it. " : ""}
-            Connect it to start its servers behind the latch proxy; their tools are pinned the first time each one runs. Only the command
-            and arguments of each entry change; its environment, where API keys live, is never read or written.
+            {client.answer === "unasked" ? "LatchVerify found this client but has not touched it." : "Its servers run unchecked until you connect it."}
           </p>
         )}
         {error && (
@@ -298,9 +296,17 @@ export function Servers() {
       {report && report.clients.length > 0 && (
         <div className="space-y-4">
           <ConnectNew clients={report.clients.filter((client) => client.answer === "unasked")} onChanged={reload} />
-          {report.clients.map((client) => (
-            <ClientPanel key={client.id} client={client} summaries={byId} onChanged={reload} />
-          ))}
+          {report.clients.some((client) => client.answer !== "connected") && (
+            <p className="text-sm text-muted-foreground">
+              Connecting a client starts its servers behind the latch proxy, and their tools are pinned the first time each one runs. Only the
+              command and arguments of each entry change; its environment, where API keys live, is never read or written.
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {report.clients.map((client) => (
+              <ClientPanel key={client.id} client={client} summaries={byId} onChanged={reload} />
+            ))}
+          </div>
         </div>
       )}
 

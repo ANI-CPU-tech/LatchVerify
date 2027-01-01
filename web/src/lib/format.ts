@@ -1,3 +1,4 @@
+import { href } from "./router.js";
 import type { CapabilitySet, ClientReport, ClientServerState, ClientsReport, LatchEvent, LockFile, PendingChange, Tier, Transport } from "@schema/index.js";
 
 /** Semantic color of a badge, dot or row. Maps to theme tokens in components/ui.tsx. */
@@ -246,6 +247,17 @@ export function describeEvent(event: LatchEvent): { title: string; subject: stri
   }
 }
 
+/** The heading over a day's events, in the viewer's time zone: "Today", "Yesterday", or the date. */
+export function dayLabel(iso: string, now: number = Date.now()): string {
+  const day = new Date(iso);
+  if (Number.isNaN(day.getTime())) return "Unknown date";
+  const today = new Date(now);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (day.toDateString() === today.toDateString()) return "Today";
+  if (day.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+
 /** "just now", "5 min ago", "3 h ago", "2 days ago"; older than 30 days: the date. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
   const then = Date.parse(iso);
@@ -371,7 +383,7 @@ export function clientServerStatus(server: ClientServerState, answer: ClientRepo
   if (!server.linked) {
     if (answer === "connected" && server.id.startsWith("-")) return { label: "Not linked", tone: "warning", detail: "Its name starts with \"-\", which latch would read as an option. Rename it in the client's config." };
     return answer === "connected"
-      ? { label: "Not linked", tone: "warning", detail: "LatchVerify links it on its next sync, unless another client starts a server of this name with a different command, or latch.lock pinned it with another launch: then give it another name." }
+      ? { label: "Not linked", tone: "warning", detail: "Waiting for the next sync. If it stays like this, its name is already used with a different command: rename it in the client's config." }
       : { label: "Not protected", tone: "neutral", detail: "The client starts it directly. Connect the client to put it behind latch." };
   }
   if (server.pin === "absent") return { label: "Not in latch.lock", tone: "warning", detail: "Linked, but latch.lock does not list it: every call is blocked until it is pinned." };
@@ -414,6 +426,38 @@ export function uncheckedNotes(open: ReturnType<typeof protection>["open"]): str
   const names = (clients: typeof open) => clients.map((client) => `${client.name} (${client.count})`).join(", ");
   const [connected, others] = [open.filter((client) => client.answer === "connected"), open.filter((client) => client.answer !== "connected")];
   return [...(others.length > 0 ? [`Not connected: ${names(others)}`] : []), ...(connected.length > 0 ? [`Connected, with servers left unchecked: ${names(connected)}`] : [])];
+}
+
+/**
+ * The one thing to know first, and where to act on it: blocked high-risk changes, then other waiting
+ * changes, then servers running unchecked. "All clear" only once every source has loaded; null means
+ * not loaded.
+ */
+export function overallStatus({ queue, coverage, failed }: { queue: readonly PendingChange[] | null; coverage: ReturnType<typeof protection> | null; failed: boolean }): {
+  tone: Tone;
+  title: string;
+  detail: string;
+  action: { label: string; href: string } | null;
+} {
+  const highRisk = queue?.filter((change) => change.tier === 3) ?? [];
+  if (highRisk.length > 0) {
+    const names = highRisk.slice(0, 3).map((change) => `${change.serverId}/${change.toolName}`);
+    return {
+      tone: "destructive",
+      title: `${plural(highRisk.length, "high-risk change")} blocked`,
+      detail: `${names.join(", ")}${highRisk.length > 3 ? ` and ${highRisk.length - 3} more` : ""}: calls are refused until you decide.`,
+      action: { label: "Review now", href: href({ page: "review", id: highRisk[0]!.id }) },
+    };
+  }
+  if (queue && queue.length > 0) {
+    return { tone: "warning", title: `${plural(queue.length, "change")} to review`, detail: "Nothing high-risk. Look them over when you have a moment.", action: { label: "Open the queue", href: href({ page: "review", id: null }) } };
+  }
+  if (failed) return { tone: "warning", title: "Status incomplete", detail: "Some of LatchVerify's data could not be loaded, so this page cannot say that all is well.", action: null };
+  if (!queue || !coverage) return { tone: "neutral", title: "Checking...", detail: "Reading the review queue and this machine's MCP clients.", action: null };
+  const open = coverage.total - coverage.protected;
+  if (open > 0) return { tone: "warning", title: `${plural(open, "server")} unchecked`, detail: "No changes wait for review, but these servers do not run behind LatchVerify.", action: { label: "See which", href: href({ page: "servers" }) } };
+  if (coverage.total === 0) return { tone: "neutral", title: "No MCP servers found", detail: "LatchVerify watches for them and shows them here once a client has one.", action: null };
+  return { tone: "success", title: "All clear", detail: "Every server runs behind LatchVerify and no change waits for review.", action: null };
 }
 
 /** Events as JSON Lines, the format of .latch/events.jsonl itself. */

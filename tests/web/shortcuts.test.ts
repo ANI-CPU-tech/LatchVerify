@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { LatchEventSchema, LockFileSchema, type ClientsReport, type PendingChange } from "../../src/schema/index.js";
-import { changeMatches, eventLines, clientServerStatus, pageTitle, protection, uncheckedNotes } from "../../web/src/lib/format.js";
+import { changeMatches, dayLabel, overallStatus, eventLines, clientServerStatus, pageTitle, protection, uncheckedNotes } from "../../web/src/lib/format.js";
 import { shortcutFor } from "../../web/src/lib/shortcuts.js";
 
 const press = (key: string, extra = {}) => shortcutFor({ key, altKey: false, ctrlKey: false, metaKey: false, typing: false, ...extra });
@@ -56,5 +56,36 @@ describe("quality-of-life helpers", () => {
     expect([pageTitle("Overview", 0), pageTitle("Overview", 2)]).toEqual(["Overview · LatchVerify", "(2) Overview · LatchVerify"]);
     const events = [{ kind: "list_changed" as const, at: record.approvedAt, serverId: "a\nb" }, { kind: "list_changed" as const, at: record.approvedAt, serverId: "c" }];
     expect(eventLines(events).trimEnd().split("\n").map((line) => LatchEventSchema.parse(JSON.parse(line)))).toEqual(events);
+  });
+});
+
+describe("overallStatus", () => {
+  const all = { total: 2, protected: 2, open: [] };
+  const title = (over: Partial<Parameters<typeof overallStatus>[0]>) => overallStatus({ queue: [], coverage: all, failed: false, ...over }).title;
+
+  it("puts high-risk changes first, then the queue, then unchecked servers", () => {
+    const low = { ...change, id: "l", tier: 2 as const };
+    const open = { total: 3, protected: 1, open: [{ name: "Zed", count: 2, answer: "unasked" as const }] };
+    expect(title({ queue: [low, change], coverage: open })).toBe("1 high-risk change blocked");
+    expect(title({ queue: [low], coverage: open })).toBe("1 change to review");
+    expect(title({ coverage: open })).toBe("2 servers unchecked");
+  });
+
+  it("never says all clear while something is missing", () => {
+    expect(title({})).toBe("All clear");
+    expect(title({ queue: null })).toBe("Checking...");
+    expect(title({ coverage: null })).toBe("Checking...");
+    expect(title({ coverage: null, failed: true })).toBe("Status incomplete");
+    expect(title({ coverage: { total: 0, protected: 0, open: [] } })).toBe("No MCP servers found");
+  });
+});
+
+describe("dayLabel", () => {
+  it("names today and yesterday, and dates the rest", () => {
+    const now = new Date(2027, 0, 1, 12).getTime();
+    expect(dayLabel(new Date(2027, 0, 1, 1).toISOString(), now)).toBe("Today");
+    expect(dayLabel(new Date(2026, 11, 31, 23).toISOString(), now)).toBe("Yesterday");
+    expect(dayLabel(new Date(2026, 11, 30, 23).toISOString(), now)).toContain("2026");
+    expect(dayLabel("nonsense", now)).toBe("Unknown date");
   });
 });

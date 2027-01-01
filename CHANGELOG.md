@@ -21,6 +21,8 @@
 - **Connect all** on the MCP Servers page connects every client not asked about yet.
 - **FOSS Edition theme**, for MangaloreFOSS, FOSS United Mangalore's event: its poster's sand, aqua and ink over its own scene, where hills come down to a bay at sunset, with a clock-tower building on the beach, palms, shells and a fishing boat. It hides an easter egg.
 - **Previous and Next** buttons in the Review Queue, with your place in it, and theme previews that show each theme's landscape.
+- **A clearer Overview**: one panel says what needs doing now, with a ring for how many servers are protected, over the theme's landscape.
+- **Theme buttons in the sidebar**, the Audit Log grouped by day, and MCP clients side by side on wide windows.
 - **Copy** buttons on commands and JSON, **Export** on the Audit Log (the filtered events, as JSON Lines), and the number of waiting changes in the tab title.
 
 ### Fixed
