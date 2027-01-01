@@ -770,6 +770,13 @@ describe.skipIf(onWindows)("writeClientConfig", () => {
     expect((await stat(config.path)).mode & 0o777).toBe(0o600);
   });
 
+  it.skipIf(process.platform === "win32")("keeps permissions the umask would take away", async () => {
+    const config = await detected({ mcpServers: { weather } });
+    await chmod(config.path, 0o666);
+    await writeClientConfig(wrapAll(config));
+    expect((await stat(config.path)).mode & 0o777).toBe(0o666);
+  });
+
   it("rewrites the target of a symlinked config and keeps the link", async () => {
     const config = await detected({ mcpServers: { weather } });
     const real = join(home, "dotfiles", "claude.json");

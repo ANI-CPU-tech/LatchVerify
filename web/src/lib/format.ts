@@ -287,21 +287,22 @@ export interface ServerSummary {
  * in the queue or the event log. `pending` is expected in review order.
  */
 export function serverSummaries(lock: LockFile | null, pending: PendingChange[], events: LatchEvent[]): ServerSummary[] {
-  const ids = [...Object.keys(lock?.servers ?? {}).sort()];
-  for (const id of [...pending.map((c) => c.serverId), ...events.map((e) => e.serverId)].sort()) {
-    if (!ids.includes(id)) ids.push(id);
+  // One pass over the log, which can hold thousands of events and is summarized on every change.
+  const activity = new Map<string, Pick<ServerSummary, "lastListed" | "blockedCalls">>();
+  for (const event of events) {
+    let seen = activity.get(event.serverId);
+    if (seen === undefined) activity.set(event.serverId, (seen = { lastListed: null, blockedCalls: 0 }));
+    if (event.kind === "tools_listed") seen.lastListed = { at: event.at, toolCount: event.toolCount };
+    if (event.kind === "call_blocked") seen.blockedCalls += 1;
   }
-  return ids.map((id) => {
+  const pinned = Object.keys(lock?.servers ?? {}).sort();
+  const others = new Set([...pending.map((change) => change.serverId), ...activity.keys()]);
+  const ids = new Set([...pinned, ...[...others].sort()]);
+  return [...ids].map((id) => {
     const entry = lock?.servers[id];
     const queued = pending.filter((change) => change.serverId === id);
     const highest = queued.reduce<Tier | null>((max, change) => (max === null || change.tier > max ? change.tier : max), null);
-    let lastListed: ServerSummary["lastListed"] = null;
-    let blockedCalls = 0;
-    for (const event of events) {
-      if (event.serverId !== id) continue;
-      if (event.kind === "tools_listed") lastListed = { at: event.at, toolCount: event.toolCount };
-      if (event.kind === "call_blocked") blockedCalls += 1;
-    }
+    const { lastListed, blockedCalls } = activity.get(id) ?? { lastListed: null, blockedCalls: 0 };
     const status: ServerSummary["status"] =
       highest === 3
         ? { label: "High-risk change", tone: "destructive" }
@@ -364,7 +365,7 @@ export function clientAnswer(answer: ClientReport["answer"]): { label: string; t
 export function clientServerStatus(server: ClientServerState, answer: ClientReport["answer"], summary: ServerSummary | undefined): { label: string; tone: Tone; detail: string } {
   if (!server.linked) {
     return answer === "connected"
-      ? { label: "Not linked", tone: "warning", detail: "LatchVerify links it on its next sync, unless latch.lock pinned it with another launch." }
+      ? { label: "Not linked", tone: "warning", detail: "LatchVerify links it on its next sync, unless another client starts a server of this name with a different command, or latch.lock pinned it with another launch: then give it another name." }
       : { label: "Not protected", tone: "neutral", detail: "The client starts it directly. Connect the client to put it behind latch." };
   }
   if (server.pin === "absent") return { label: "Not in latch.lock", tone: "warning", detail: "Linked, but latch.lock does not list it: every call is blocked until it is pinned." };

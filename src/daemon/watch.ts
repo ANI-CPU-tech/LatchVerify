@@ -132,7 +132,10 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
   /** Clients already announced as found but not connected, so each is announced once per run. */
   const announced = new Set<string>();
   let running: Promise<SyncResult> | undefined;
-  let again = false;
+  /** The one sync waiting for the running one to finish. */
+  let queued: Promise<SyncResult> | undefined;
+  let closed = false;
+  const nothingSynced = (): SyncResult => ({ problems: [], skipped: [], linked: [], failed: [], wrapped: [], unasked: [] });
   const runSync = async (): Promise<SyncResult> => {
     try {
       settings = await readSettings(options.settingsPath);
@@ -156,21 +159,21 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
     return result;
   };
   const syncNow = (): Promise<SyncResult> => {
+    if (closed) return Promise.resolve(nothingSynced());
     if (running !== undefined) {
-      again = true;
-      return running;
+      queued ??= running.then(() => {
+        queued = undefined;
+        return syncNow();
+      });
+      return queued;
     }
     running = runSync()
       .catch((error: unknown) => {
         log.error(`sync failed: ${error instanceof Error ? error.message : String(error)}`);
-        return { problems: [], skipped: [], linked: [], failed: [], wrapped: [], unasked: [] } satisfies SyncResult;
+        return nothingSynced();
       })
       .finally(() => {
         running = undefined;
-        if (again) {
-          again = false;
-          void syncNow();
-        }
       });
     return running;
   };
@@ -316,9 +319,12 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
   };
 
   // --- start ---
+  const readQueue = () => readPending(options.stateDir).catch(() => [] as PendingChange[]);
+  // Known before the folder is watched, so a write during the first sync does not announce old changes one by one.
+  known = new Set((await readQueue()).map((change) => change.id));
   arm();
   await syncNow();
-  const queue = await readPending(options.stateDir).catch(() => [] as PendingChange[]);
+  const queue = await readQueue();
   known = new Set(queue.map((change) => change.id));
   const summary = pendingSummary(queue);
   if (summary !== undefined) await notify("waiting for review", summary);
@@ -330,6 +336,7 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
   return {
     syncNow,
     close: async () => {
+      closed = true;
       clearInterval(poll);
       clearTimeout(timer);
       for (const entry of recent.values()) clearTimeout(entry.timer);

@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS, SettingsPatchSchema, SimulationRequestSchema, type Lo
 import { approveLowRisk, forgetServer, unreject } from "../store/decisions.js";
 import { readSettings, settingsPath, updateSettings } from "../store/settings.js";
 import { clientsReport } from "./clients.js";
-import { appendEvent, cachedEventReader, type LatchEvent } from "../store/events.js";
+import { appendEvent, appendEvents, cachedEventReader, type LatchEvent } from "../store/events.js";
 import { LockTamperedError, applyApproval, findRecord, readLockfile, writeLockfile } from "../store/lockfile.js";
 import { dequeue, readPending, reviewOrder, updatePending } from "../store/pending.js";
 import { addRejection, readRejected, writeRejected } from "../store/rejected.js";
@@ -94,6 +94,15 @@ async function logEvent(stateDir: string, event: LatchEvent): Promise<void> {
     await appendEvent(stateDir, event);
   } catch (error) {
     console.error(`[latch ui] could not log ${event.kind} event:`, error);
+  }
+}
+
+/** logEvent for several events, in one write. */
+async function logEvents(stateDir: string, events: readonly LatchEvent[]): Promise<void> {
+  try {
+    await appendEvents(stateDir, events);
+  } catch (error) {
+    console.error(`[latch ui] could not log ${events.length} event(s):`, error);
   }
 }
 
@@ -211,16 +220,17 @@ export function createRoutes(deps: RouteDeps): Hono {
   app.post("/api/pending/approve-safe", async (c) => {
     const at = now();
     const { approved, skipped } = await approveLowRisk({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, reviewer, now: at });
-    for (const change of approved) {
-      await logEvent(deps.stateDir, {
+    await logEvents(
+      deps.stateDir,
+      approved.map((change) => ({
         kind: "approved",
         at: at.toISOString(),
         serverId: change.serverId,
         toolName: change.toolName,
         changeId: change.id,
         approvedBy: reviewer,
-      });
-    }
+      })),
+    );
     return c.json({ approved: approved.length, skipped: skipped.length });
   });
 

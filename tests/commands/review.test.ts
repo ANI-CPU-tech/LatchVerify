@@ -78,6 +78,13 @@ describe("renderChange", () => {
     expect(card).toContain("    ! warn unicode  8 invisible characters in description");
   });
 
+  it("names a change of title or annotations", () => {
+    const record = example().servers.weather!.tools[0]!;
+    const after = { ...record, hashes: { ...record.hashes, metadata: "b".repeat(64), composite: "c".repeat(64) } };
+    const change: PendingChange = { id: "chg_m", serverId: "weather", toolName: record.name, tier: 0, detectedAt: "2026-12-31T00:00:00.000Z", before: record, after, capabilityDelta: { gained: [], lost: [], loosened: [] }, findings: [] };
+    expect(renderChange(change, example())).toContain("  changed   title or annotations");
+  });
+
   it("cuts a long served description on the card", () => {
     const card = strip(renderChange({ ...rugPull()[1]!, description: "x".repeat(700) }, example()));
     expect(card).toContain(`  serves    "${"x".repeat(600)}…"`);

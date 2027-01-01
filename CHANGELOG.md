@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 - 2027-01-01
+
+### Security
+- **Instructions hidden in a parameter's name, default, enum, const or examples are found.** The model reads them like a description, but they were checked for invisible characters only.
+- **A tool list from before a `list_changed` no longer verifies the server.** A client's `tools/list` already in flight could be answered with the old definitions and let calls through before the new ones were checked.
+- **One hostile description can no longer stall the proxy.** Text repeating a sensitive file name took time growing with the square of its length: 28 KB took 3 seconds, and now takes 6 milliseconds.
+- **Dependencies with known advisories updated**: cross-spawn 7.1.2 (command injection on Windows), hono, @hono/node-server, Electron 44.13.3 and Vite.
+
+### Fixed
+- **A rejection taken back is queued for review again without a restart**, as soon as the server lists the tool.
+- **A new server that lists its tools in pages, or changes them while starting, no longer leaves already approved tools in the review queue.**
+- `latch review` says when a tool's title or annotations changed, instead of "nothing hashed".
+- Client config files keep their exact permissions when an entry is linked; the umask could remove some.
+- The background watcher runs no sync after it is closed, and a sync asked for during another resolves with its own result.
+- The MCP Servers page says why a server is not linked when two clients use one name for different commands.
+- `SETUP.md` matches what works today: published releases, the LLM pass and opening the review UI.
+
+### Changed
+- **Less work per tool list**: approving many tools at once, logging several events, and the server summaries in the review UI each take one pass instead of one per item. Pinning 200 tools takes 4 ms instead of 108.
+
 ## 0.2.4 - 2026-11-28
 
 ### Added

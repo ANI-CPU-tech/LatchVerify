@@ -187,6 +187,30 @@ describe.skipIf(process.platform === "win32")("startWatcher", { timeout: 30_000 
     watcher = await startWatcher(options);
   });
 
+  it("resolves a sync asked for during another with the later one's result", async () => {
+    await updateSettings(options.settingsPath, { clients: { cursor: true } });
+    await mkdir(dirname(clientConfigPath("cursor")), { recursive: true });
+    const synced: unknown[] = [];
+    watcher = await startWatcher({ ...options, onSync: (result) => void synced.push(result) });
+    synced.length = 0;
+    const [first, second, third] = [watcher.syncNow(), watcher.syncNow(), watcher.syncNow()];
+    expect(await second).toBe(await third);
+    expect(await first).not.toBe(await second);
+    expect(synced).toEqual([await first, await second]);
+  });
+
+  it("runs no sync after it is closed, even one already asked for", async () => {
+    let syncs = 0;
+    watcher = await startWatcher({ ...options, onSync: () => void syncs++ });
+    void watcher.syncNow();
+    void watcher.syncNow();
+    await watcher.close();
+    watcher = undefined;
+    const atClose = syncs;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(syncs).toBe(atClose);
+  });
+
   it("takes over from a watcher that died", async () => {
     await mkdir(options.stateDir, { recursive: true });
     await writeFile(join(options.stateDir, WATCH_PID_FILE), "999999999\n");

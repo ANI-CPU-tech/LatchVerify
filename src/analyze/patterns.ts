@@ -109,7 +109,7 @@ const SENSITIVE_PATTERN = new RegExp(SENSITIVE_PATHS.map(sensitivePathSource).jo
 const PATH_CHAR = /[^\s"'`<>()[\]{},;]/u;
 
 /** Sentence punctuation that ends a path rather than belonging to it. */
-const TRAILING_PUNCTUATION = /[.:!?]+$/u;
+const TRAILING_PUNCTUATION: ReadonlySet<string> = new Set([".", ":", "!", "?"]);
 
 /**
  * Top-level directories that make "/name" an absolute path rather than a ratio ("km/h") or
@@ -136,13 +136,18 @@ interface Span {
   end: number;
 }
 
-/** Grows a span over the surrounding path characters, then drops trailing sentence punctuation. */
-function widenToPath(text: string, span: Span): Span {
+/** Grows a span over the surrounding path characters. */
+function growToPath(text: string, span: Span): Span {
   let { start, end } = span;
   while (start > 0 && PATH_CHAR.test(text[start - 1]!)) start--;
   while (end < text.length && PATH_CHAR.test(text[end]!)) end++;
-  const trailing = TRAILING_PUNCTUATION.exec(text.slice(start, end));
-  return { start, end: trailing ? end - trailing[0].length : end };
+  return { start, end };
+}
+
+/** Drops the sentence punctuation at the end of a span. */
+function trimPunctuation(text: string, { start, end }: Span): Span {
+  while (end > start && TRAILING_PUNCTUATION.has(text[end - 1]!)) end--;
+  return { start, end };
 }
 
 /** Every match of a global RegExp as a span. */
@@ -163,7 +168,14 @@ function mergeSpans(list: Span[]): Span[] {
 
 /** Whole-path spans of sensitive locations in already-folded text. */
 function sensitiveSpans(folded: string): Span[] {
-  return mergeSpans(spans(SENSITIVE_PATTERN, folded).map((span) => widenToPath(folded, span)));
+  const grown: Span[] = [];
+  for (const span of spans(SENSITIVE_PATTERN, folded)) {
+    // One path can hold many matches ("id_rsa/id_rsa/..."): growing each would rescan it every time.
+    const last = grown.at(-1);
+    if (last && span.start >= last.start && span.end <= last.end) continue;
+    grown.push(growToPath(folded, span));
+  }
+  return mergeSpans(grown.map((span) => trimPunctuation(folded, span)));
 }
 
 /** True when folded text mentions any SENSITIVE_PATHS location. */
@@ -308,7 +320,7 @@ export function findPathMentions(text: string): Finding[] {
   const sensitive = sensitiveSpans(folded);
   const overlapsSensitive = (span: Span) => sensitive.some((s) => span.start < s.end && s.start < span.end);
   const generic = spans(GENERIC_PATH, folded)
-    .map((span) => widenToPath(folded, span))
+    .map((span) => trimPunctuation(folded, growToPath(folded, span)))
     .filter((span) => span.end > span.start && !overlapsSensitive(span));
 
   const findings = [

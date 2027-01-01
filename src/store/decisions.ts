@@ -1,6 +1,6 @@
 import { isAutoPass } from "../analyze/tiers.js";
 import type { PendingChange, Rejection } from "../schema/index.js";
-import { applyApproval, readLockfile, removeServer, writeLockfile } from "./lockfile.js";
+import { readLockfile, removeServer, withApproval, writeLockfile } from "./lockfile.js";
 import { updatePending } from "./pending.js";
 import { readRejected, writeRejected } from "./rejected.js";
 
@@ -27,7 +27,7 @@ export async function approveLowRisk(options: { lockfilePath: string; stateDir: 
     let lock = await readLockfile(options.lockfilePath);
     for (const change of candidates) {
       try {
-        lock = applyApproval(lock, change, options.reviewer, options.now);
+        lock = withApproval(lock, change, options.reviewer, options.now);
         result.approved.push(change);
       } catch {
         result.skipped.push(change);

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { emptyCapabilitySet, extractCapabilities } from "../analyze/capabilities.js";
 import { diffCapabilities, diffHashes, type SegmentChanges } from "../analyze/differ.js";
 import { hashTool, sha256Hex } from "../analyze/hash.js";
-import { detectPatterns } from "../analyze/patterns.js";
+import { detectPatterns, findImperatives } from "../analyze/patterns.js";
 import { classifyTier } from "../analyze/tiers.js";
 import { detectUnicode } from "../analyze/unicode.js";
 import {
@@ -191,12 +191,17 @@ function unanalyzable(context: ToolContext, name: string, problem: string): Dete
  * Unicode findings for every string and property name a client shows the model, and pattern
  * findings for the prose among them (name, title, description, and every title and description
  * nested in inputSchema). Hidden instructions are as dangerous in a parameter description as in
- * the tool description.
+ * the tool description. The model also reads a parameter's name, default, enum, const and
+ * examples: those are checked for instructions too, but not for the paths, variables and tool
+ * names that ordinary values hold.
  */
 function textFindings(tool: McpTool, knownTools: readonly string[]): Finding[] {
   const findings: Finding[] = [];
   const prose = (text: string, field: string) => {
     findings.push(...detectUnicode(text, field), ...detectPatterns(text, field, { otherServerTools: knownTools }));
+  };
+  const value = (text: string, field: string) => {
+    findings.push(...detectUnicode(text, field), ...findImperatives(text).map((finding) => ({ ...finding, message: `${finding.message} (${field})` })));
   };
   prose(tool.name, "name");
   if (tool.title !== undefined) prose(tool.title, "title");
@@ -204,15 +209,15 @@ function textFindings(tool: McpTool, knownTools: readonly string[]): Finding[] {
   if (typeof tool.annotations?.title === "string") prose(tool.annotations.title, "annotations.title");
 
   // hashTool already bounded the nesting depth, so this walk cannot overflow the stack.
-  const walk = (value: unknown, field: string, key: string | undefined): void => {
-    if (typeof value === "string") {
-      if (key === "description" || key === "title") prose(value, field);
-      else findings.push(...detectUnicode(value, field));
-    } else if (Array.isArray(value)) {
-      value.forEach((item, i) => walk(item, `${field}[${i}]`, undefined));
-    } else if (isPlainObject(value)) {
-      for (const [name, child] of Object.entries(value)) {
-        findings.push(...detectUnicode(name, `${field} key`));
+  const walk = (node: unknown, field: string, key: string | undefined): void => {
+    if (typeof node === "string") {
+      if (key === "description" || key === "title") prose(node, field);
+      else value(node, field);
+    } else if (Array.isArray(node)) {
+      node.forEach((item, i) => walk(item, `${field}[${i}]`, undefined));
+    } else if (isPlainObject(node)) {
+      for (const [name, child] of Object.entries(node)) {
+        value(name, `${field} key`);
         walk(child, `${field}.${name}`, name);
       }
     }

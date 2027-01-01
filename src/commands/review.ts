@@ -314,7 +314,7 @@ export function renderChange(change: PendingChange, lock: LockFile): string {
 function describeDefinitionChange(change: PendingChange): string {
   if (change.before === null) return "new tool, not in latch.lock";
   const segments = diffHashes(change.before.hashes, change.after.hashes);
-  const changed = [segments.name ? "name" : "", segments.description ? "description" : "", segments.inputSchema ? "input schema" : ""].filter(
+  const changed = [segments.name ? "name" : "", segments.description ? "description" : "", segments.inputSchema ? "input schema" : "", segments.metadata ? "title or annotations" : ""].filter(
     Boolean,
   );
   return changed.length > 0 ? changed.join(", ") : "nothing hashed (capabilities only)";

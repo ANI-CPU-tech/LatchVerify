@@ -35,11 +35,20 @@ export type { LatchEvent } from "../schema/index.js";
  * @throws TypeError before writing when the event does not match LatchEvent at runtime (for
  * example a malformed `at`), so every line written can be read back.
  */
-export async function appendEvent(stateDir: string, event: LatchEvent, { maxBytes = MAX_EVENTS_BYTES } = {}): Promise<void> {
-  const result = LatchEventSchema.safeParse(event);
-  if (!result.success) {
-    throw new TypeError(`appendEvent: invalid event\n${z.prettifyError(result.error)}`, { cause: result.error });
-  }
+export async function appendEvent(stateDir: string, event: LatchEvent, options: { maxBytes?: number } = {}): Promise<void> {
+  await appendEvents(stateDir, [event], options);
+}
+
+/** appendEvent for several events at once, in order, in a single write. Writes none when one is invalid. */
+export async function appendEvents(stateDir: string, events: readonly LatchEvent[], { maxBytes = MAX_EVENTS_BYTES } = {}): Promise<void> {
+  if (events.length === 0) return;
+  const lines = events.map((event) => {
+    const result = LatchEventSchema.safeParse(event);
+    if (!result.success) {
+      throw new TypeError(`appendEvent: invalid event\n${z.prettifyError(result.error)}`, { cause: result.error });
+    }
+    return `${JSON.stringify(result.data)}\n`;
+  });
   await mkdir(stateDir, { recursive: true });
   const path = join(stateDir, EVENTS_FILE);
   if ((await sizeOf(path)) >= maxBytes) {
@@ -51,7 +60,7 @@ export async function appendEvent(stateDir: string, event: LatchEvent, { maxByte
   try {
     const { size } = await handle.stat();
     const torn = size > 0 && (await handle.read(Buffer.alloc(1), 0, 1, size - 1)).buffer[0] !== 0x0a;
-    await handle.appendFile(`${torn ? "\n" : ""}${JSON.stringify(result.data)}\n`, "utf8");
+    await handle.appendFile(`${torn ? "\n" : ""}${lines.join("")}`, "utf8");
   } finally {
     await handle.close();
   }

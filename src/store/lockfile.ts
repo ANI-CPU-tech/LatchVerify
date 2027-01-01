@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { launchHash, programName } from "../analyze/hash.js";
-import { LOCKFILE_VERSION, LockFileSchema, type LockFile, type PendingChange, type ServerEntry, type ToolRecord } from "../schema/index.js";
+import { LOCKFILE_VERSION, LockFileSchema, ToolRecordSchema, type LockFile, type PendingChange, type ServerEntry, type ToolRecord } from "../schema/index.js";
 import { LockIntegrity } from "./integrity.js";
 import { replaceFile } from "./replace.js";
 
@@ -226,6 +226,22 @@ export function findRecord(lock: LockFile, serverId: string, toolName: string): 
  * change carries no launch command; `latch init` adds servers), or a result that fails validation.
  */
 export function applyApproval(lock: LockFile, change: PendingChange, approvedBy: string, now: Date): LockFile {
+  return validApproved(withApproval(lock, change, approvedBy, now));
+}
+
+/** @throws Error when an approved lockfile fails validation. */
+function validApproved(lock: LockFile): LockFile {
+  const result = LockFileSchema.safeParse(lock);
+  if (!result.success) throw new Error(`applyApproval: the approved lockfile would be invalid\n${z.prettifyError(result.error)}`);
+  return result.data;
+}
+
+/**
+ * applyApproval without copying and validating the whole lockfile, for approving many changes in a
+ * row: only the new record is validated. Pure, with the same throws; the caller validates the
+ * final result (writeLockfile does).
+ */
+export function withApproval(lock: LockFile, change: PendingChange, approvedBy: string, now: Date): LockFile {
   const approver = approvedBy.trim();
   if (approver.length === 0) throw new TypeError("applyApproval: approvedBy must not be empty");
   if (Number.isNaN(now.getTime())) throw new RangeError("applyApproval: now is not a valid date");
@@ -240,15 +256,12 @@ export function applyApproval(lock: LockFile, change: PendingChange, approvedBy:
   }
 
   const approvedAt = now.toISOString();
-  const next = structuredClone(lock);
-  const server = next.servers[change.serverId]!;
-  const record: ToolRecord = { ...structuredClone(after), approvedBy: approver, approvedAt };
-  server.tools = [...server.tools.filter((tool) => tool.name !== record.name), record].sort((a, b) => byCodeUnit(a.name, b.name));
-  next.generatedAt = approvedAt;
-
-  const result = LockFileSchema.safeParse(next);
-  if (!result.success) throw new Error(`applyApproval: the approved lockfile would be invalid\n${z.prettifyError(result.error)}`);
-  return result.data;
+  const parsed = ToolRecordSchema.safeParse({ ...after, approvedBy: approver, approvedAt });
+  if (!parsed.success) throw new Error(`applyApproval: the approved lockfile would be invalid\n${z.prettifyError(parsed.error)}`);
+  const record: ToolRecord = parsed.data;
+  const server = lock.servers[change.serverId]!;
+  const tools = [...server.tools.filter((tool) => tool.name !== record.name), record].sort((a, b) => byCodeUnit(a.name, b.name));
+  return { ...lock, generatedAt: approvedAt, servers: { ...lock.servers, [change.serverId]: { ...server, tools } } };
 }
 
 /**
@@ -326,11 +339,11 @@ export function pinFirstRun(
       held.push(change.toolName);
       continue;
     }
-    next = applyApproval(next, change, approvedBy, now);
+    next = withApproval(next, change, approvedBy, now);
     pinned.push(change.toolName);
   }
   const { trustOnFirstUse: _done, ...linked } = next.servers[serverId]!;
-  return { lock: { ...next, generatedAt: now.toISOString(), servers: { ...next.servers, [serverId]: linked } }, pinned, held };
+  return { lock: validApproved({ ...next, generatedAt: now.toISOString(), servers: { ...next.servers, [serverId]: linked } }), pinned, held };
 }
 
 /** `lock` without the server `serverId` and its pins; the same object when it has none. Pure. */

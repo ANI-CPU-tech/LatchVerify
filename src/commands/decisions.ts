@@ -1,6 +1,6 @@
 import type { Writable } from "node:stream";
 import pc from "picocolors";
-import { appendEvent, type LatchEvent } from "../store/events.js";
+import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
 import { approveLowRisk, forgetServer, unreject } from "../store/decisions.js";
 import { readRejected } from "../store/rejected.js";
 import { defaultReviewer } from "../ui/server.js";
@@ -37,6 +37,15 @@ async function logEvent(stateDir: string, event: LatchEvent): Promise<void> {
   }
 }
 
+/** logEvent for several events, in one write. */
+async function logEvents(stateDir: string, events: readonly LatchEvent[]): Promise<void> {
+  try {
+    await appendEvents(stateDir, events);
+  } catch (error) {
+    process.stderr.write(`[latch] could not log ${events.length} event(s): ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+}
+
 /**
  * `latch review --approve-safe`: approve every tier 0 and 1 change in the queue at once (no
  * capability gained or loosened). Tier 2 and 3 changes are left for one-by-one review.
@@ -47,15 +56,18 @@ export async function runApproveSafe(options: CommonOptions): Promise<number> {
   const reviewer = reviewerOf(options, "latch review --approve-safe");
   const now = (options.now ?? (() => new Date()))();
   const { approved, skipped } = await approveLowRisk({ lockfilePath: options.lockfilePath, stateDir: options.stateDir, reviewer, now });
-  for (const change of approved) {
-    await logEvent(options.stateDir, {
+  await logEvents(
+    options.stateDir,
+    approved.map((change) => ({
       kind: "approved",
       at: now.toISOString(),
       serverId: change.serverId,
       toolName: change.toolName,
       changeId: change.id,
       approvedBy: reviewer,
-    });
+    })),
+  );
+  for (const change of approved) {
     say(`  ${pc.green("✔")} ${printable(`${change.serverId}/${change.toolName}`)} ${pc.dim(`tier ${change.tier}`)}`);
   }
   for (const change of skipped) {

@@ -20,13 +20,13 @@ Commands are written for bash or zsh; fish equivalents are noted where they diff
 | List and take back rejections | `latch rejected`, `latch rejected remove <id>` | works |
 | Drop a server you no longer use from latch.lock | `latch forget <server>` | works |
 | LatchVerify app (tray, window, notifications, login start) | `latchverify-desktop`, or `pnpm desktop` from a checkout | works on Linux; Windows built in CI only |
-| Signed updates | the app, or `latch update` (`--check`) | built; no release published yet |
+| Signed updates | the app, or `latch update` (`--check`) | works, from the published releases |
 | Review UI on a local port | `latch review --ui`, or `pnpm ui` for development | works |
 | Demo servers (benign and rug pull), development only | `pnpm demo:benign`, `pnpm demo:evil` | works |
 | Simulation and Dev Tools pages, development only | `--dev` or `LATCH_DEV=1` for the app, `LATCH_DEV=1` with `pnpm ui` or `latch review --ui` | works |
 | Add a demo server to a client | `pnpm demo:add <preset> --client <id>` | works |
 | Background sync and desktop notifications | `latch watch` (`--once`, `--no-notify`) | works |
-| LLM advisory pass | — | built in `src/analyze/llm.ts`, **not wired in yet** |
+| LLM advisory pass, off by default | `LATCH_LLM_ENABLED=true` and `LATCH_LLM_API_KEY` | works; adds findings for the reviewer, never blocks |
 
 ## 1. Install (once)
 
@@ -130,7 +130,7 @@ git diff --no-index latch.lock.example "$W/latch.lock"   # shows an approval
 latch --lockfile "$W/latch.lock" --state-dir "$W/.latch" review --ui --port 7777
 ```
 
-It serves `http://127.0.0.1:7777` (localhost only), opens the browser, and stops on
+It serves `http://127.0.0.1:7777` (localhost only); open that address in a browser. It stops on
 Ctrl+C.
 
 **Development mode** with hot reload: the API on 7777, Vite on 5173.
