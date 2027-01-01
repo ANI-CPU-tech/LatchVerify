@@ -61,8 +61,9 @@ const sortedUnique = (keys: Iterable<string>): string[] => [...new Set(keys)].so
  *   "credentials.readsSecrets", ...) and cross-server references ("crossServerRefs:send_email")
  *   present on only one side;
  * - loosened: a constraint removed. "filesystem.scope" when scope widens (none < constrained <
- *   unconstrained), "network.unconstrained" when any URL becomes acceptable, and
- *   "filesystem.paths:<path>" / "network.domains:<host>" for each entry added to an allow-list
+ *   unconstrained), "network.unconstrained" when any URL becomes acceptable, "exec.commands" when
+ *   a fixed list of commands or arguments becomes free-form, and "filesystem.paths:<path>" /
+ *   "network.domains:<host>" / "exec.commands:<value>" for each entry added to an allow-list
  *   that is constrained on both sides (a list appearing or vanishing is already a scope change);
  * - lost also takes the opposite width changes: a constraint added narrows the tool.
  * `before` null (a tool seen for the first time) is compared with the empty set, so every
@@ -89,6 +90,11 @@ export function diffCapabilities(before: CapabilitySet | null, after: Capability
   }
   if (isPinnedNetwork(base) && isPinnedNetwork(after)) {
     diffAllowList("network.domains", base.network.domains, after.network.domains, loosened, lost);
+  }
+  if (base.exec.enabled && after.exec.enabled) {
+    if (base.exec.commands && after.exec.commands) diffAllowList("exec.commands", base.exec.commands, after.exec.commands, loosened, lost);
+    else if (base.exec.commands) loosened.push("exec.commands");
+    else if (after.exec.commands) lost.push("exec.commands");
   }
 
   return { gained: sortedUnique(gained), lost: sortedUnique(lost), loosened: sortedUnique(loosened) };

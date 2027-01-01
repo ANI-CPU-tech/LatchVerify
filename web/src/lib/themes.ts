@@ -11,6 +11,7 @@ export const THEMES = [
   { id: "terminal", label: "Terminal Dark", description: "Charcoal, cream text, orange", dark: true, art: "fireflies" },
   { id: "minimal", label: "Minimal", description: "Neutral, muted artwork", dark: false, art: "snowfall" },
   { id: "forest", label: "Forest Green", description: "Ivory, forest green, olive", dark: false, art: "deer" },
+  { id: "foss", label: "FOSS Edition", description: "For MangaloreFOSS: sand, aqua, ink", dark: false, art: "coast" },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; description: string; dark: boolean; art: ArtExtra }>;
 
 export type ThemeId = (typeof THEMES)[number]["id"];

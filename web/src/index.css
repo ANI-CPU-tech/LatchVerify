@@ -315,6 +315,56 @@
     --art-bird: 140 20% 25%;
   }
 
+  /* For MangaloreFOSS, after its poster: beach sand, aqua sea and white foam, FOSS United's ink, coral shells. */
+  [data-theme="foss"] {
+    color-scheme: light;
+    --background: 42 42% 91%;
+    --foreground: 0 0% 10%;
+    --card: 40 60% 98%;
+    --card-foreground: 0 0% 10%;
+    --surface-alpha: 0.9;
+    --muted: 42 34% 84%;
+    --muted-foreground: 40 10% 29%;
+    --border: 41 28% 72%;
+    --input: 41 22% 58%;
+    --primary: 175 75% 19%;
+    --primary-foreground: 0 0% 100%;
+    --accent: 170 62% 58%;
+    --accent-foreground: 0 0% 10%;
+    --destructive: 4 74% 40%;
+    --destructive-foreground: 0 0% 100%;
+    --warning: 30 90% 28%;
+    --warning-foreground: 0 0% 100%;
+    --success: 145 65% 23%;
+    --success-foreground: 0 0% 100%;
+    --info: 208 65% 34%;
+    --info-foreground: 0 0% 100%;
+    --ring: 175 70% 28%;
+    --sidebar: 41 38% 87%;
+    --sidebar-foreground: 0 0% 10%;
+    --terminal: 0 0% 10%;
+    --terminal-foreground: 42 30% 90%;
+    --terminal-muted: 150 5% 62%;
+    --terminal-accent: 170 72% 66%;
+    --shadow: 0 1px 2px hsl(0 0% 10% / 0.08), 0 2px 8px hsl(0 0% 10% / 0.05);
+    --art-sky: 42 42% 91%;
+    --art-horizon: 42 50% 83%;
+    --art-glow: 42 46% 78%;
+    --art-sun: 8 78% 72%;
+    --art-cloud: 40 60% 96%;
+    --art-haze: 41 42% 74%;
+    --art-far: 40 36% 67%;
+    --art-far-shade: 39 32% 59%;
+    --art-snow: 180 60% 99%;
+    --art-snow-shade: 180 90% 88%;
+    --art-mid: 170 60% 63%;
+    --art-mid-shade: 174 36% 46%;
+    --art-water: 169 72% 72%;
+    --art-near: 39 34% 64%;
+    --art-tree: 176 50% 22%;
+    --art-bird: 0 0% 20%;
+  }
+
   :root {
     --radius: 0.5rem;
   }
@@ -355,6 +405,10 @@
 .art-geese-b,
 .art-fireflies-b,
 .art-shooting-star,
+.art-surf-b,
+.art-plane-b,
+.art-plane-c,
+.art-plane-d,
 .art-deer-b {
   opacity: 0;
 }
@@ -440,6 +494,58 @@
   }
   .art-deer-b {
     animation: art-graze 9s steps(1) -4.5s infinite;
+  }
+  /* The hidden plane (components/BannerPlane.tsx) crosses once; its length is FLIGHT_MS in lib/easterEgg.ts. */
+  .banner-plane {
+    animation: plane-cross 16s linear both;
+  }
+  .banner-plane > svg {
+    animation: plane-bob 3.2s ease-in-out infinite alternate;
+  }
+  /* Four frames, each shown for a quarter of the cycle in turn. */
+  .art-plane-a,
+  .art-plane-b,
+  .art-plane-c,
+  .art-plane-d {
+    animation: plane-frame 0.64s steps(1) infinite;
+  }
+  .art-plane-b {
+    animation-delay: -0.48s;
+  }
+  .art-plane-c {
+    animation-delay: -0.32s;
+  }
+  .art-plane-d {
+    animation-delay: -0.16s;
+  }
+  @keyframes plane-frame {
+    0% {
+      opacity: 1;
+    }
+    25%,
+    100% {
+      opacity: 0;
+    }
+  }
+  @keyframes plane-bob {
+    from {
+      transform: translateY(-5px) rotate(-0.8deg);
+    }
+    to {
+      transform: translateY(5px) rotate(0.8deg);
+    }
+  }
+  @keyframes plane-cross {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100vw);
+    }
+  }
+  /* Surf washes up the sand and back. */
+  .art-surf-b {
+    animation: art-blink 5s ease-in-out infinite;
   }
   .art-rays {
     animation: art-pulse 9s ease-in-out infinite alternate;
@@ -590,6 +696,28 @@
       opacity: 0.88;
     }
   }
+}
+
+/* Without motion the hidden plane is shown still, in the middle. */
+@media (prefers-reduced-motion: reduce) {
+  .banner-plane {
+    margin-inline: auto;
+  }
+}
+
+/* Theme previews: eight small scenes at once stay still. */
+.still-art * {
+  animation: none !important;
+}
+
+/* The browser paints a search field's clear button in its own blue; the theme draws it instead. */
+input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  cursor: pointer;
+  background: hsl(var(--muted-foreground));
+  clip-path: polygon(12% 0, 50% 38%, 88% 0, 100% 12%, 62% 50%, 100% 88%, 88% 100%, 50% 62%, 12% 100%, 0 88%, 38% 50%, 0 12%);
 }
 
 /* Simulation page: each step's detail slides in (used through motion-safe: only). */

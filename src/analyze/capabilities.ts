@@ -300,13 +300,15 @@ function stringLeaves(node: unknown, inArray: boolean, ctx: WalkContext, depth: 
 }
 
 /** Child schemas that can declare further named properties. */
-const SUBSCHEMA_KEYS = ["items", "prefixItems", "additionalProperties", "then", "else", ...COMBINATORS] as const;
+const SUBSCHEMA_KEYS = ["items", "prefixItems", "additionalItems", "unevaluatedItems", "contains", "additionalProperties", "unevaluatedProperties", "then", "else", ...COMBINATORS] as const;
 // $defs / definitions are not walked directly: only definitions reached through a $ref apply.
 const SUBSCHEMA_MAP_KEYS = ["properties", "patternProperties", "dependentSchemas"] as const;
 
 /**
  * Calls `visit` once for every named property anywhere in the schema: nested objects, array
  * items, combinator branches and $ref targets. Each node is walked once, which also stops cycles.
+ * A patternProperties key counts as a name too: "^command$" declares `command`. Names listed only
+ * in `required` go to `required`, for the caller to compare with the declared ones.
  */
 function walkProperties(
   node: unknown,
@@ -314,25 +316,28 @@ function walkProperties(
   depth: number,
   seen: Set<object>,
   visit: (name: string, schema: unknown) => void,
+  required: (name: string) => void,
 ): void {
   if (!isNode(node) || seen.has(node)) return;
   enter(ctx, depth);
   seen.add(node);
 
   const ref = own(node, "$ref");
-  if (typeof ref === "string") walkProperties(resolveRef(ctx.root, ref), ctx, depth + 1, seen, visit);
+  if (typeof ref === "string") walkProperties(resolveRef(ctx.root, ref), ctx, depth + 1, seen, visit, required);
 
-  const properties = own(node, "properties");
-  if (isNode(properties)) {
-    for (const [name, schema] of Object.entries(properties)) visit(name, schema);
+  for (const key of ["properties", "patternProperties"]) {
+    const map = own(node, key);
+    if (isNode(map)) for (const [name, schema] of Object.entries(map)) visit(name, schema);
   }
+  const names = own(node, "required");
+  if (Array.isArray(names)) for (const name of names) if (typeof name === "string") required(name);
   for (const key of SUBSCHEMA_KEYS) {
     const child = own(node, key);
-    for (const sub of Array.isArray(child) ? child : [child]) walkProperties(sub, ctx, depth + 1, seen, visit);
+    for (const sub of Array.isArray(child) ? child : [child]) walkProperties(sub, ctx, depth + 1, seen, visit, required);
   }
   for (const key of SUBSCHEMA_MAP_KEYS) {
     const map = own(node, key);
-    if (isNode(map)) for (const sub of Object.values(map)) walkProperties(sub, ctx, depth + 1, seen, visit);
+    if (isNode(map)) for (const sub of Object.values(map)) walkProperties(sub, ctx, depth + 1, seen, visit, required);
   }
 }
 
@@ -380,7 +385,7 @@ const sortedUnique = (values: Iterable<string>): string[] => [...new Set(values)
  *   "unconstrained". Constrained paths and hosts are listed; when any access is unconstrained
  *   the lists are empty, because the tool is not limited to them.
  * - exec.shell is set when a single free-form string is accepted; argv-style arrays and fixed
- *   commands are exec without a shell.
+ *   commands are exec without a shell. exec.commands lists the fixed values when all are fixed.
  * - credential signals always count, whatever the type.
  * - a string with a URL or hostname format is network egress whatever its name.
  * - filesystem.write is set when the tool's name or description uses a write verb.
@@ -395,8 +400,10 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
   const caps = emptyCapabilitySet();
   const paths = new Set<string>();
   const domains = new Set<string>();
+  const commands = new Set<string>();
   // Held in an object: the scope is widened inside closures, which TypeScript does not track for locals.
   const network: { scope: Scope } = { scope: "none" };
+  const exec: { scope: Scope } = { scope: "none" };
   const ctx: WalkContext = { root: tool.inputSchema, visits: 0 };
 
   const addNetwork = (leaf: StringLeaf): void => {
@@ -407,7 +414,7 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
     network.scope = widest(network.scope, pinned ? "constrained" : "unconstrained");
   };
 
-  walkProperties(tool.inputSchema, ctx, 0, new Set(), (name, schema) => {
+  const visitProperty = (name: string, schema: unknown): void => {
     const matches = matchParamSignals(name);
     const leaves = stringLeaves(schema, false, ctx, 1, new Set());
 
@@ -434,18 +441,37 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
         } else if (match.signal === "exec") {
           caps.exec.enabled = true;
           if (!leaf.inArray && !isConstrained(leaf)) caps.exec.shell = true;
+          exec.scope = widest(exec.scope, isConstrained(leaf) ? "constrained" : "unconstrained");
+          for (const value of leaf.values ?? []) commands.add(value);
+          if (leaf.pattern) commands.add(leaf.pattern.exact ? leaf.pattern.prefix : `${leaf.pattern.prefix}*`);
         } else {
           addNetwork(leaf);
         }
       }
     }
-  });
+  };
+  const declared = new Set<string>();
+  const required = new Set<string>();
+  walkProperties(
+    tool.inputSchema,
+    ctx,
+    0,
+    new Set(),
+    (name, schema) => {
+      declared.add(name);
+      visitProperty(name, schema);
+    },
+    (name) => required.add(name),
+  );
+  // Required but declared nowhere: the tool takes it with any value at all.
+  for (const name of required) if (!declared.has(name)) visitProperty(name, true);
 
   if (caps.filesystem.read) {
     const toolWords = splitWords(`${tool.name} ${tool.description ?? ""}`);
     caps.filesystem.write = toolWords.some((word) => WRITE_STEMS.some((stem) => isFormOf(word, stem)));
   }
   caps.filesystem.paths = caps.filesystem.scope === "constrained" ? sortedUnique(paths) : [];
+  if (exec.scope === "constrained") caps.exec.commands = sortedUnique(commands);
   caps.network.unconstrained = network.scope === "unconstrained";
   caps.network.domains = network.scope === "constrained" ? sortedUnique(domains) : [];
   return caps;

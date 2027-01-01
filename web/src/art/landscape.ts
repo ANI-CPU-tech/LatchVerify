@@ -31,7 +31,7 @@ export type ArtColor = (typeof ART_COLORS)[number];
 export type ArtTime = "day" | "night";
 
 /** Each theme's special touch, drawn on top of the shared scene. */
-export const ART_EXTRAS = ["balloon", "sailboat", "geese", "fireflies", "snowfall", "deer"] as const;
+export const ART_EXTRAS = ["balloon", "sailboat", "geese", "fireflies", "snowfall", "deer", "coast"] as const;
 export type ArtExtra = (typeof ART_EXTRAS)[number];
 
 /** Layers in paint order. A layer that is empty in a scene is left out of it. */
@@ -55,6 +55,9 @@ export const ART_LAYERS = [
   "deer-a",
   "deer-b",
   "front",
+  "sea",
+  "surf-b",
+  "coast",
   "window",
   "smoke-a",
   "smoke-b",
@@ -66,6 +69,10 @@ export const ART_LAYERS = [
   "birds-far",
   "birds-a",
   "birds-b",
+  "plane-a",
+  "plane-b",
+  "plane-c",
+  "plane-d",
 ] as const;
 export type ArtLayer = (typeof ART_LAYERS)[number];
 
@@ -213,6 +220,18 @@ export function landscape(time: ArtTime = "day", extra: ArtExtra | null = null):
   const landGrid = grids.get("land")!;
   const get = (x: number, y: number) => (x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT ? landGrid[y * WIDTH + x]! : null);
 
+  // The coast is a scene of its own; only the clouds and birds are shared.
+  const paint = () => {
+    const layers = ART_LAYERS.filter((name) => grids.has(name)).map((name) => toLayer(name, grids.get(name)!, WIDTH, HEIGHT));
+    return { width: WIDTH, height: HEIGHT, layers: layers.filter((layer) => layer.runs.length > 0) };
+  };
+  if (extra === "coast") {
+    coast(on);
+    drawClouds(clouds);
+    drawBirds(on);
+    return paint();
+  }
+
   // Stars by night, behind everything else, thicker toward the top; the brightest get a twinkle.
   // Three layers, so they twinkle out of step.
   for (let i = 0; night && i < 160; i++) {
@@ -256,14 +275,7 @@ export function landscape(time: ArtTime = "day", extra: ArtExtra | null = null):
     }
   }
 
-  // Clouds: a long streak with shorter ones above and below, frayed ends.
-  for (const [cx, cy, w] of CLOUDS) {
-    for (const [dy, from, to] of [[0, 0.25, 0.7], [1, 0, 1], [2, 0.15, 0.55]] as const) {
-      const a = cx + Math.round(w * from + hash(cy + dy, cx) * 6);
-      const b = cx + Math.round(w * to - hash(cy + dy, cx + 1) * 6);
-      for (let x = a; x <= b; x++) clouds(x, cy + dy, "cloud");
-    }
-  }
+  drawClouds(clouds);
 
   for (let x = 0; x < WIDTH; x++) {
     for (let y = ridge(DISTANT, x, 3, 3); y < LAKE; y++) land(x, y, "haze");
@@ -436,22 +448,33 @@ export function landscape(time: ArtTime = "day", extra: ArtExtra | null = null):
     for (let r = 0; r < h; r++) front(x + (r > h / 2 ? lean : 0), HEIGHT - 1 - r, r === h - 1 ? "near" : "tree");
   }
 
-  // Birds by day: a flock in two wing poses, shown in turn to flap, and a far one as "v"s.
-  if (!night) {
-    BIRDS.forEach(([bx, by], i) => {
-      for (const [layer, pose] of [["birds-a", i], ["birds-b", i + 1]] as const) {
-        for (const [dx, dy] of WINGS[pose % WINGS.length]!) on(layer)(bx + dx, by + dy, "bird");
-      }
-    });
-    for (const [bx, by] of FAR_BIRDS) {
-      for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1]] as const) on("birds-far")(bx + dx, by + dy, "bird");
-    }
-  }
+  if (!night) drawBirds(on);
 
   if (extra) EXTRAS[extra](on, night);
+  return paint();
+}
 
-  const layers = ART_LAYERS.filter((name) => grids.has(name)).map((name) => toLayer(name, grids.get(name)!, WIDTH, HEIGHT));
-  return { width: WIDTH, height: HEIGHT, layers: layers.filter((layer) => layer.runs.length > 0) };
+/** Clouds: a long streak with shorter ones above and below, frayed ends. */
+function drawClouds(clouds: (x: number, y: number, color: ArtColor) => void) {
+  for (const [cx, cy, w] of CLOUDS) {
+    for (const [dy, from, to] of [[0, 0.25, 0.7], [1, 0, 1], [2, 0.15, 0.55]] as const) {
+      const a = cx + Math.round(w * from + hash(cy + dy, cx) * 6);
+      const b = cx + Math.round(w * to - hash(cy + dy, cx + 1) * 6);
+      for (let x = a; x <= b; x++) clouds(x, cy + dy, "cloud");
+    }
+  }
+}
+
+/** Birds: a flock in two wing poses, shown in turn to flap, and a far one as "v"s. */
+function drawBirds(on: Painter) {
+  BIRDS.forEach(([bx, by], i) => {
+    for (const [layer, pose] of [["birds-a", i], ["birds-b", i + 1]] as const) {
+      for (const [dx, dy] of WINGS[pose % WINGS.length]!) on(layer)(bx + dx, by + dy, "bird");
+    }
+  });
+  for (const [bx, by] of FAR_BIRDS) {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1]] as const) on("birds-far")(bx + dx, by + dy, "bird");
+  }
 }
 
 /** Hot-air balloon drifting high over the right-hand peaks: striped envelope, ropes, basket. */
@@ -593,7 +616,176 @@ function deer(on: Painter) {
   }
 }
 
-const EXTRAS: Record<ArtExtra, (on: Painter, night: boolean) => void> = { balloon, sailboat, geese, fireflies, snowfall, deer };
+/** A smooth line through [x, y] points, eased so it has no corners. */
+function curve(points: ReadonlyArray<readonly [number, number]>, x: number): number {
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1]!;
+    const [x1, y1] = points[i]!;
+    if (x <= x1) return y0 + (y1 - y0) * (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, (x - x0) / (x1 - x0)))));
+  }
+  return points[points.length - 1]![1];
+}
+
+/** Where the coast's sea meets the sky. */
+const HORIZON = 60;
+
+/**
+ * The coast's headlands, far to near: each comes down from the sides to the sea, leaving the bay
+ * open under the sun. The far ones are the sand's own tones, the near ones forest in the sea's.
+ */
+const HEADLANDS: Array<{ line: Array<[number, number]>; foot: number; rough: number; seed: number; color: ArtColor; shade: ArtColor; forest?: boolean }> = [
+  { line: [[0, 30], [34, 22], [62, 30], [104, 10], [142, 27], [168, 24], [226, 50], [272, 62]], foot: HORIZON + 1, rough: 9, seed: 831, color: "haze", shade: "far" },
+  { line: [[352, 63], [396, 46], [424, 30], [446, 36], [480, 16], [512, 26]], foot: HORIZON + 1, rough: 9, seed: 832, color: "haze", shade: "far" },
+  { line: [[0, 24], [26, 32], [58, 46], [92, 34], [126, 44], [176, 57], [222, 63]], foot: HORIZON + 3, rough: 7, seed: 833, color: "far", shade: "far-shade" },
+  { line: [[410, 64], [442, 50], [470, 42], [496, 34], [512, 30]], foot: HORIZON + 3, rough: 7, seed: 834, color: "far", shade: "far-shade" },
+  { line: [[0, 46], [30, 50], [66, 57], [98, 53], [140, 60], [186, 67]], foot: HORIZON + 14, rough: 4, seed: 835, color: "mid", shade: "mid-shade", forest: true },
+  { line: [[436, 67], [466, 58], [492, 52], [512, 46]], foot: HORIZON + 14, rough: 4, seed: 836, color: "mid", shade: "mid-shade", forest: true },
+];
+
+/** The top of the sand, in one sweep round the bay; the wave breaks along it. */
+const STRAND: Array<[number, number]> = [[0, 66], [70, 71], [150, 74], [236, 88], [300, 83], [350, 80], [404, 86], [456, 76], [512, 69]];
+
+/** A scallop shell: pale ribs fanning out from the hinge. */
+const SHELL = ["...ooooo...", ".oowowowoo.", "oowowowowoo", "owoowowoowo", "oowowowowoo", ".oowowowoo.", "..oowowoo..", "...ooooo...", "....ooo....", "...ooooo..."];
+
+/** A coconut palm: a curved trunk and arching fronds whose leaflets hang from the rib. */
+function palm(set: (x: number, y: number, color: ArtColor) => void, px: number, ground: number, h: number, lean: number) {
+  for (let r = 0; r <= h; r++) {
+    const x = px + Math.round(lean * (r / h) ** 2);
+    set(x, ground - r, "tree");
+    set(x + 1, ground - r, r % 4 === 3 ? "mid-shade" : "tree");
+  }
+  const [x0, y0] = [px + lean, ground - h];
+  for (const [reach, rise, fall] of [[15, 5, 9], [12, 11, 9], [6, 13, 6], [-15, 5, 10], [-12, 11, 10], [-6, 13, 7], [9, 1, 9], [-9, 1, 9]] as const) {
+    const steps = Math.abs(reach);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const [x, y] = [x0 + Math.sign(reach) * i, y0 - Math.round(rise * 1.6 * t * (1 - t * 0.4) - (rise * 0.6 + fall) * t * t)];
+      const leaf = i < 2 || i === steps ? 0 : Math.round(3 * Math.sin(Math.PI * t) + (i % 2));
+      for (let d = 0; d <= leaf; d++) set(x, y + d, d > 1 && i % 2 ? "mid-shade" : "tree");
+    }
+  }
+  for (const [dx, dy] of [[-1, 1], [0, 2], [2, 1]] as const) set(x0 + dx, y0 + dy, "sun");
+}
+
+/**
+ * The MangaloreFOSS theme's scene, in the colors of the event's poster: the Ghats come down in
+ * headlands to a bay with the sun over the Arabian Sea, one broad wave breaks round the beach, and a
+ * tiered clock-tower building like the poster's stands on the sand. Original art: no logo is drawn.
+ */
+function coast(on: Painter) {
+  const [sky, land, sea, set] = [on("sky"), on("land"), on("sea"), on("coast")];
+  // A large low sun, banded toward the horizon, in a soft halo.
+  const [sx, sy, sr] = [SUN.x - 32, 46, 19];
+  for (let y = sy - sr - 9; y < HORIZON; y++) {
+    for (let x = sx - sr - 9; x <= sx + sr + 9; x++) {
+      const d = Math.hypot(x - sx, y - sy);
+      if (d <= sr + 0.3) {
+        if (![51, 55, 56].includes(y)) sky(x, y, "sun");
+      } else if (d <= sr + 8 && dither(x, y, (1 - (d - sr) / 8) * 0.55)) sky(x, y, "glow");
+    }
+  }
+  // Open sea: deeper at the horizon, flecked with light, and the sun's path across it.
+  for (let y = HORIZON; y < HEIGHT; y++) {
+    const near = y - HORIZON;
+    for (let x = 0; x < WIDTH; x++) {
+      const fleck = fbm(x / (5 + near * 0.5), 850 + y);
+      land(x, y, fleck > 0.68 ? "snow-shade" : near < 3 || fleck < 0.3 ? "mid" : "water");
+      const half = 15 - near * 0.25;
+      for (const [glint, seed, turn] of [["glint-a", 860, 0], ["glint-b", 960, 1]] as const) {
+        if (near % 3 !== 2 && near % 2 === turn && Math.abs(x - sx) < half * (0.5 + 0.7 * hash(y, seed)) && fbm(x / 4, seed + y) > 0.4) on(glint)(x, y, "sun");
+      }
+    }
+  }
+  for (const { line, foot, rough, seed, color, shade, forest } of HEADLANDS) {
+    for (let x = 0; x < WIDTH; x++) {
+      if (x < line[0]![0] || x > line[line.length - 1]![0]) continue;
+      const ease = curve(line, x);
+      // Rough on the heights, smooth where the land runs out into the sea.
+      const wild = Math.min(1, Math.max(0, (66 - ease) / 22));
+      const canopy = forest ? Math.round(hash(Math.floor(x / 2), seed) * 2) : 0;
+      const crest = Math.round(ease + (fbm(x / 9, seed) - 0.5) * rough * wild) - canopy;
+      // It ends at the waterline, a little ragged, with a bright edge where the sea meets it.
+      const end = foot + (forest ? 0 : Math.round(fbm(x / 8, seed + 40) * 2));
+      if (!forest && crest < end) land(x, end, "snow-shade");
+      for (let y = crest; y < end; y++) {
+        const d = y - crest;
+        // Spurs run down the slopes away from the sun; the forest is dappled instead.
+        const away = x < sx ? 1 : -1;
+        const spur = fbm((x + away * d * 0.75) / 7, seed + 20) > 0.5;
+        land(x, y, forest ? (d > 1 && (hash(x * 977 + y, seed) > 0.62 || d > 9) ? shade : color) : d > 0 && spur ? shade : color);
+      }
+    }
+  }
+
+  // The beach and its wave, from the sand out: wet sand, foam, a pale shallow band, a last ripple.
+  for (let x = 0; x < WIDTH; x++) {
+    const top = Math.round(curve(STRAND, x) + 1.2 * Math.sin(x / 11));
+    const pale = top - 6 - Math.round(1.5 * Math.sin(x / 17 + 1));
+    for (let y = pale; y < top; y++) sea(x, y, y >= top - 2 ? "snow" : "snow-shade");
+    sea(x, pale - 3, "snow-shade");
+    for (let y = top; y < HEIGHT; y++) sea(x, y, y < top + 2 ? "near" : hash(x * 977 + y, 701) > 0.97 ? "haze" : "glow");
+    // The wave's reach up the sand, shown in turn.
+    for (const dy of [0, 1]) on("surf-b")(x, top + dy, "snow");
+  }
+
+  // The building, drawn upward from the sand: pale walls, dark-eaved roofs, lit from the sun's side.
+  const [cx, base] = [350, 88];
+  const row = (up: number, half: number, color: ArtColor) => {
+    for (let dx = -half; dx <= half; dx++) set(cx + dx, base - up, color);
+  };
+  const walls = (up: number, height: number, half: number) => {
+    for (let r = 0; r < height; r++) for (let dx = -half; dx <= half; dx++) set(cx + dx, base - up - r, dx > half - 2 || r === height - 1 ? "snow-shade" : "snow");
+    return up + height;
+  };
+  const roof = (up: number, height: number, half: number) => {
+    for (let r = 0; r < height; r++) row(up + r, half - r * 2, r === 0 || r === height - 1 ? "tree" : "mid-shade");
+    return up + height;
+  };
+  const windows = (up: number, height: number, half: number, step: number) => {
+    for (let dx = step; dx <= half - 2; dx += step) for (const side of [-1, 1]) for (let r = 0; r < height; r++) set(cx + side * dx, base - up - r, "mid-shade");
+  };
+  let up = walls(0, 8, 34);
+  windows(2, 4, 34, 4);
+  up = roof(up, 4, 37);
+  walls(up, 6, 23);
+  windows(up + 1, 3, 23, 3);
+  up = roof(up + 6, 4, 26);
+  const clock = base - up - 7;
+  up = walls(up, 15, 6);
+  for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) if (dx * dx + dy * dy <= 14) set(cx + dx, clock - dy, dx * dx + dy * dy <= 6 ? "snow-shade" : "tree");
+  for (const [dx, dy] of [[0, 0], [0, 1], [0, 2], [1, 0]] as const) set(cx + dx, clock - dy, "tree");
+  up = roof(up, 4, 9);
+  walls(up, 3, 3);
+  for (const dx of [-1, 1]) set(cx + dx, base - up - 1, "mid-shade");
+  up = roof(up + 3, 3, 5);
+  for (let r = 0; r < 3; r++) set(cx, base - up - r, "tree");
+  // The entrance: a gabled porch in front of the lower roof.
+  for (let r = 0; r < 8; r++) for (let dx = -6; dx <= 6; dx++) set(cx + dx, base - r, r < 6 && Math.abs(dx) % 4 < 2 ? "mid-shade" : "snow");
+  for (let r = 0; r < 6; r++) for (let dx = -8 + r; dx <= 8 - r; dx++) set(cx + dx, base - 8 - r, Math.abs(dx) >= 7 - r ? "tree" : "snow-shade");
+  for (let dx = -36; dx <= 38; dx++) set(cx + dx, base + 1, "near");
+
+  palm(set, 176, 90, 40, 12);
+  palm(set, 160, 88, 28, -8);
+  palm(set, 409, 93, 34, 9);
+  for (const [x, y] of [[96, 82], [206, 85], [446, 83]] as const) {
+    SHELL.forEach((line, dy) => [...line].forEach((c, dx) => c !== "." && set(x + dx, y + dy, c === "o" ? "sun" : "cloud")));
+    for (let dx = 3; dx <= 9; dx++) set(x + dx, y + SHELL.length, "near");
+  }
+
+  // A fishing boat out in the bay, under a small lateen sail.
+  const boat = on("canoe");
+  const [bx, by] = [236, 68];
+  for (let dx = -7; dx <= 7; dx++) boat(bx + dx, by, "tree");
+  for (let dx = -5; dx <= 5; dx++) boat(bx + dx, by + 1, "tree");
+  for (const dx of [-8, 8]) boat(bx + dx, by - 1, "tree");
+  for (let r = 1; r <= 12; r++) {
+    boat(bx, by - r, "tree");
+    for (let dx = 1; dx <= Math.round((12 - r) * 0.6); dx++) boat(bx + dx, by - r, "snow");
+  }
+}
+
+const EXTRAS: Record<ArtExtra, (on: Painter, night: boolean) => void> = { balloon, sailboat, geese, fireflies, snowfall, deer, coast };
 
 /** A grid of pixels as horizontal runs of one color. */
 function toLayer(name: ArtLayer, grid: Grid, width: number, height: number): PixelLayer {
@@ -633,4 +825,78 @@ export function starrySky(): PixelArt {
     }
   }
   return { width: WIDTH, height, layers: names.map((name, i) => toLayer(name, grids[i]!, WIDTH, height)) };
+}
+
+/** Capitals for the plane's banner, five pixels by seven. */
+const LETTERS: Record<string, string[]> = {
+  M: ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+  A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  N: ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"],
+  G: [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
+  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+  O: [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  F: ["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+  S: [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+};
+export const BANNER_TEXT = "MANGALORE FOSS";
+/** Where its first letter starts, clear of the swallowtail. */
+export const BANNER_LEFT = 9;
+
+/** A biplane flying right: t outline, w white body, a aqua wings, o coral stripe and the pilot's scarf, p face. */
+const PLANE = [
+  "...........tttttttttttttt.......",
+  "...........taaaaaaaaaaaat.......",
+  "...........tttttttttttttt.......",
+  "ttt..........t...ttt...t........",
+  "twat.........t.ootttt..t........",
+  "twwat........t..ootpt..t...ttt..",
+  "twwwattttttttttttttttttttttwwwt.",
+  "tawwwwwwwwwwwwwwwwwwwwwwwwtwwwwt",
+  "toooooooooooooooooooooooootoooot",
+  "tttwwwwwwwwwwwwwwwwwwwwwwwtwwwwt",
+  "..ttttwwwtttttttttttttttwwtwwtt.",
+  "......tttttaaaaaaaaaaaaattttt...",
+  "..........ttttttttttttttt.......",
+  "............t........t..........",
+  "...........ttt......ttt.........",
+  "..........ttwtt....ttwtt........",
+  "...........ttt......ttt.........",
+];
+const PLANE_COLORS: Record<string, ArtColor> = { t: "tree", w: "snow", a: "mid", o: "sun", p: "cloud" };
+/** The frames the banner ripples through, and how far the propeller reaches in each. */
+const PLANE_FRAMES = [["plane-a", 6], ["plane-b", 3], ["plane-c", 1], ["plane-d", 4]] as const;
+
+/** The hidden plane towing BANNER_TEXT: the banner ripples, more toward its free end, and the propeller turns. */
+export function bannerPlane(): PixelArt {
+  const length = BANNER_TEXT.length * 6 + BANNER_LEFT + 2;
+  const rope = 9;
+  const [width, height, tall] = [length + rope + PLANE[0]!.length + 1, 19, 13];
+  const layers = PLANE_FRAMES.map(([name, reach], f) => {
+    const grid: Grid = new Array(width * height).fill(null);
+    const set = (x: number, y: number, color: ArtColor) => {
+      if (x >= 0 && x < width && y >= 0 && y < height) grid[y * width + x] = color;
+    };
+    const middle = (tall - 1) / 2;
+    for (let x = 0; x < length; x++) {
+      // Each letter moves as a whole, so the text stays legible.
+      const cell = Math.floor((x - BANNER_LEFT + 1) / 6);
+      const dy = 3 + Math.round(1.9 * (1 - (cell * 6) / length) * Math.sin(cell * 0.55 + (f * Math.PI) / 2));
+      for (let y = 0; y < tall; y++) {
+        const cut = middle - Math.abs(y - middle);
+        if (x < cut) continue;
+        const letter = LETTERS[BANNER_TEXT[Math.floor((x - BANNER_LEFT) / 6)] ?? ""];
+        const ink = letter?.[y - 3]?.[(x - BANNER_LEFT) % 6] === "#";
+        const edge = y === 0 || y === tall - 1 || x === length - 1 || x === cut;
+        set(x, y + dy, ink || edge ? "tree" : y === 1 || y === tall - 2 ? "sun" : "snow");
+      }
+    }
+    // Two lines from the banner's corners meet at the plane's tail.
+    for (let i = 0; i < rope; i++) for (const side of [-1, 1]) set(length + i, 9 + Math.round(side * 4 * (1 - i / (rope - 1))), "tree");
+    PLANE.forEach((line, y) => [...line].forEach((c, x) => c !== "." && set(length + rope + x, y + 1, PLANE_COLORS[c]!)));
+    for (let dy = -reach; dy <= reach; dy++) set(width - 1, 9 + dy, "tree");
+    return toLayer(name, grid, width, height);
+  });
+  return { width, height, layers };
 }

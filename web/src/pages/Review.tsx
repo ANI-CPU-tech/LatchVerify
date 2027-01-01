@@ -3,11 +3,15 @@ import { useEffect, useState } from "react";
 import { ChangeDetail, type ChangeActions } from "../components/ChangeDetail";
 import { PendingList } from "../components/PendingList";
 import { TierBadge } from "../components/TierBadge";
-import { EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass } from "../components/ui";
+import { EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass, inputClass } from "../components/ui";
 import { ApiUnreachableError, approveChange, approveLowRisk, rejectChange, unrejectChange, type ReviewItem } from "../lib/api";
 import { describeError, useData } from "../lib/data";
-import { dateTime, lowRiskChanges, plural, relativeTime, sentence } from "../lib/format";
+import { changeMatches, dateTime, lowRiskChanges, plural, relativeTime, sentence } from "../lib/format";
+import { shortcutOf } from "../lib/shortcutEvent";
 import { navigate } from "../lib/useRoute";
+
+/** From this many changes on, the queue has a filter. */
+const FILTER_FROM = 5;
 
 /**
  * The sample queue (lib/mock.ts) while the API is unreachable, under the Vite dev server only.
@@ -45,13 +49,35 @@ export function Review({ selectedId }: { selectedId: string | null }) {
   const items: ReviewItem[] = (pending.status === "ready" ? pending.data : (sampleItems ?? [])).filter(
     (item) => !decided.has(item.change.id),
   );
-  // An unknown or stale id falls back to the first item, so the selection always exists.
-  const selected = items.find((item) => item.change.id === selectedId) ?? items[0];
+  const [filter, setFilter] = useState("");
+  // Once shown, the box stays while it holds text, or a shrinking queue would hide what filters it.
+  const filterable = items.length >= FILTER_FROM || filter !== "";
+  const shown = filterable ? items.filter((item) => changeMatches(item.change, filter.trim())) : items;
+  // An unknown, stale or filtered-out id falls back to the first item, so the selection always exists.
+  const selected = shown.find((item) => item.change.id === selectedId) ?? shown[0];
+
+  const position = selected ? shown.indexOf(selected) : -1;
+  const step = (by: number) => {
+    const target = shown[position + by];
+    if (target) navigate({ page: "review", id: target.change.id }, { replace: true });
+  };
+
+  // J and K step through the queue from anywhere on the page.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const shortcut = shortcutOf(event);
+      if (!selected || (shortcut !== "next" && shortcut !== "previous")) return;
+      event.preventDefault();
+      step(shortcut === "next" ? 1 : -1);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
 
   /** After a decision: say what happened, select the neighbour, refetch everything. */
   const settle = (id: string, message: string) => {
-    const index = items.findIndex((item) => item.change.id === id);
-    const next = items[index + 1] ?? items[index - 1];
+    const index = shown.findIndex((item) => item.change.id === id);
+    const next = shown[index + 1] ?? shown[index - 1];
     setDecided((current) => new Set(current).add(id));
     setAnnouncement(message);
     navigate({ page: "review", id: next?.change.id ?? null });
@@ -126,9 +152,47 @@ export function Review({ selectedId }: { selectedId: string | null }) {
         />
       )}
 
+      {items.length > 1 && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {filterable && (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <label className="sr-only" htmlFor="queue-filter">
+                Filter the queue
+              </label>
+              <input id="queue-filter" type="search" placeholder="Tool, server, finding or tier 3" className={`${inputClass} w-64`} value={filter} onChange={(event) => setFilter(event.target.value)} />
+              <span role="status" className="text-muted-foreground">
+                {filter.trim() === "" ? plural(items.length, "change") : `${shown.length} of ${plural(items.length, "change")}`}
+              </span>
+            </div>
+          )}
+          {selected && shown.length > 1 && (
+            <div role="group" aria-label="Step through the queue" className="flex items-center gap-2 text-sm">
+              <button type="button" className={buttonClass("secondary", "sm")} disabled={position === 0} onClick={() => step(-1)} title="Previous change (K)">
+                Previous
+              </button>
+              <button type="button" className={buttonClass("secondary", "sm")} disabled={position === shown.length - 1} onClick={() => step(1)} title="Next change (J)">
+                Next
+              </button>
+              <span className="text-muted-foreground">
+                Change {position + 1} of {shown.length}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+      {items.length > 0 && shown.length === 0 && (
+        <Panel>
+          <EmptyState title="No changes match">
+            <button type="button" className={`${buttonClass("secondary", "sm")} mt-2`} onClick={() => setFilter("")}>
+              Clear the filter
+            </button>
+          </EmptyState>
+        </Panel>
+      )}
+
       {selected && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <PendingList items={items} selectedId={selected.change.id} />
+          <PendingList items={shown} selectedId={selected.change.id} />
           <ChangeDetail key={selected.change.id} item={selected} actions={actions} />
         </div>
       )}

@@ -12,6 +12,7 @@ import {
   isNotification,
   isRequest,
   isResponse,
+  parseLine,
   type Direction,
   type Frame,
   type JsonRpcId,
@@ -123,8 +124,12 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     if (direction === "client->server") {
       const untagged = jsonObject(frame.raw);
       if (untagged?.method === "tools/call") return refuseMalformedCall(ctx, untagged);
+      return FORWARD;
     }
-    return FORWARD;
+    if (isBatch(frame.raw)) return onServerBatch(ctx, JSON.parse(frame.raw) as unknown[]);
+    // No version tag, but a lenient client may still read it as the answer to its tools/list.
+    const untagged = jsonObject(frame.raw);
+    return untagged !== undefined && isAnswer(untagged) ? onAnswer(ctx, untagged as JsonRpcResponse) : FORWARD;
   }
 
   if (direction === "client->server") {
@@ -141,25 +146,68 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     return FORWARD;
   }
 
-  if (isResponse(message)) {
-    const listing = ctx.ownRequests.get(message.id);
-    if (listing !== undefined) {
-      ctx.ownRequests.delete(message.id);
-      await onOwnToolList(ctx, message, listing);
-      return DROP;
-    }
-    const method = ctx.inflight.get(message.id);
-    if (method === undefined) return FORWARD;
-    ctx.inflight.delete(message.id);
-    if (method === "initialize") captureSpecVersion(ctx, message);
-    if (method === "tools/list") return onToolsList(ctx, message);
-    if (method === TOOLS_LIST_PAGE) return onToolsList(ctx, message, false);
-    return FORWARD;
-  }
+  if (isResponse(message) || isAnswer(message)) return onAnswer(ctx, message as JsonRpcResponse);
   if (isNotification(message) && message.method === "notifications/tools/list_changed") {
     return onToolsListChanged(ctx, message);
   }
   return FORWARD;
+}
+
+/**
+ * A batch from the server, which a client on MCP 2025-03-26 may accept: each message is checked as
+ * if it came alone. The batch is forwarded as it is unless one of them was changed or dropped.
+ */
+async function onServerBatch(ctx: InterceptorContext, messages: unknown[]): Promise<InterceptDecision> {
+  const kept: unknown[] = [];
+  let changed = false;
+  for (const message of messages) {
+    // A batch never holds another one.
+    const decision = Array.isArray(message) ? DROP : await routeFrame(ctx, "server->client", parseLine(JSON.stringify(message)));
+    if (decision.action === "forward") kept.push(message);
+    else {
+      changed = true;
+      if (decision.action === "rewrite") kept.push(decision.message);
+    }
+  }
+  if (!changed) return FORWARD;
+  return kept.length === 0 ? DROP : { action: "rewrite", message: kept as unknown as JsonRpcMessage };
+}
+
+/** A server message that carries a result for some id, whatever else is in it: a client may accept it although isResponse does not. */
+function isAnswer(message: Record<string, unknown>): boolean {
+  return "result" in message && isJsonRpcId(message.id);
+}
+
+/** The server's answer to a request of the proxy's own or of the client's. */
+async function onAnswer(ctx: InterceptorContext, message: JsonRpcResponse): Promise<InterceptDecision> {
+  const listing = ctx.ownRequests.get(message.id);
+  if (listing !== undefined) {
+    ctx.ownRequests.delete(message.id);
+    await onOwnToolList(ctx, message, listing);
+    return DROP;
+  }
+  const id = inflightId(ctx, message.id);
+  if (id === undefined) return FORWARD;
+  const method = ctx.inflight.get(id);
+  ctx.inflight.delete(id);
+  if (method === "initialize") captureSpecVersion(ctx, message);
+  if (method === "tools/list") return onToolsList(ctx, message);
+  if (method === TOOLS_LIST_PAGE) return onToolsList(ctx, message, false);
+  return FORWARD;
+}
+
+/**
+ * The tracked client request that an answer with `id` belongs to. The MCP SDKs convert the id of an
+ * answer before matching it, so a client takes "1" for its request 1. Matching exactly would let a
+ * server answer tools/list that way and have the list reach the client unchecked.
+ */
+function inflightId(ctx: InterceptorContext, id: JsonRpcId): JsonRpcId | undefined {
+  if (ctx.inflight.has(id)) return id;
+  if (id === null) return undefined;
+  for (const key of ctx.inflight.keys()) {
+    if (key !== null && (String(key) === String(id) || Number(key) === Number(id))) return key;
+  }
+  return undefined;
 }
 
 /** Pages the proxy fetches on its own before giving up on a server that never stops paging. */

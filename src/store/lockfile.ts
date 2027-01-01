@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
-import { launchHash, programName } from "../analyze/hash.js";
+import { isUnanalyzable, launchHash, programName } from "../analyze/hash.js";
 import { LOCKFILE_VERSION, LockFileSchema, ToolRecordSchema, type LockFile, type PendingChange, type ServerEntry, type ToolRecord } from "../schema/index.js";
 import { LockIntegrity } from "./integrity.js";
 import { replaceFile } from "./replace.js";
@@ -222,7 +222,7 @@ export function findRecord(lock: LockFile, serverId: string, toolName: string): 
  * the result with writeLockfile, then commit latch.lock for review.
  *
  * Throws when the approval cannot be recorded faithfully: a blank approver, an invalid date, a
- * change whose record describes a different tool, a server the lockfile does not list (a pending
+ * change whose record describes a different tool, a definition that could not be analyzed, a server the lockfile does not list (a pending
  * change carries no launch command; `latch init` adds servers), or a result that fails validation.
  */
 export function applyApproval(lock: LockFile, change: PendingChange, approvedBy: string, now: Date): LockFile {
@@ -250,6 +250,9 @@ export function withApproval(lock: LockFile, change: PendingChange, approvedBy: 
     throw new Error(
       `applyApproval: change ${change.id} is for ${change.serverId}/${change.toolName} but its record describes ${after.serverId}/${after.name}`,
     );
+  }
+  if (isUnanalyzable(after.hashes)) {
+    throw new Error(`${change.serverId}/${change.toolName} could not be analyzed, so it cannot be approved; reject it, or wait for the server to fix its definition`);
   }
   if (!Object.hasOwn(lock.servers, change.serverId)) {
     throw new Error(`applyApproval: server "${change.serverId}" is not in the lockfile; add it with \`latch init\` first`);

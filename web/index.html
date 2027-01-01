@@ -11,7 +11,7 @@
       try {
         var pref = localStorage.getItem("latch.theme");
         if (pref === "system") pref = matchMedia("(prefers-color-scheme: dark)").matches ? "terminal" : "light";
-        if (["light", "warm", "sunset", "terminal", "minimal", "forest"].indexOf(pref) !== -1) {
+        if (["light", "warm", "sunset", "terminal", "minimal", "forest", "foss"].indexOf(pref) !== -1) {
           document.documentElement.setAttribute("data-theme", pref);
         }
       } catch (e) {}

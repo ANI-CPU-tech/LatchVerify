@@ -30,7 +30,7 @@ export interface StatusReport {
   lockfile: { path: string; integrity: IntegrityStatus | "missing"; servers: number; tools: number };
   pending: { total: number; byTier: Record<`${Tier}`, number> };
   rejected: number;
-  clients: Array<{ id: string; name: string; answer: string; servers: number; linked: number; problems: number }>;
+  clients: Array<{ id: string; name: string; answer: string; servers: number; linked: number; notWrapped: number; problems: number }>;
   app: { running: boolean };
 }
 
@@ -63,6 +63,7 @@ export async function collectStatus(options: StatusOptions): Promise<StatusRepor
       answer: client.answer,
       servers: client.servers.length,
       linked: client.servers.filter((server) => server.linked).length,
+      notWrapped: client.notWrapped.length,
       problems: client.problems.length,
     })),
     app: { running: (options.appRunning ?? (() => appRunning()))() },
@@ -103,8 +104,9 @@ export async function runStatus(options: StatusOptions): Promise<number> {
   for (const client of status.clients) {
     const answer = client.answer === "connected" ? pc.green("connected") : client.answer === "declined" ? pc.dim("not connected") : pc.yellow("not asked: run `latch setup`");
     const servers = client.answer === "connected" ? `${client.linked}/${plural(client.servers, "server")} protected` : plural(client.servers, "server");
+    const open = client.notWrapped > 0 ? pc.yellow(`, ${client.notWrapped} more latch cannot protect`) : "";
     const problems = client.problems > 0 ? pc.red(`, ${plural(client.problems, "problem")}`) : "";
-    say(`  ${printable(client.name).padEnd(24)} ${answer}, ${servers}${problems}`);
+    say(`  ${printable(client.name).padEnd(24)} ${answer}, ${servers}${open}${problems}`);
   }
 
   say();

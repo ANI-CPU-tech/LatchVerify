@@ -28,6 +28,8 @@ export const ClientReportSchema = z.object({
   /** The config files the client keeps servers in; scope names a part of one ("project /srv/app"). */
   files: z.array(z.object({ path: z.string(), scope: z.string().optional() })),
   servers: z.array(ClientServerStateSchema),
+  /** Servers latch cannot wrap, which the client uses unchecked: remote ones, and entries whose launch it cannot read. */
+  notWrapped: z.array(z.object({ id: z.string(), reason: z.enum(["remote", "unsupported"]) })),
   /** Why a file of this client could not be used; it is left untouched. */
   problems: z.array(z.string()),
 });

@@ -279,3 +279,27 @@ describe("diffDescription", () => {
     expect(sides(parts)).toEqual({ before, after });
   });
 });
+
+describe("diffCapabilities: fixed commands", () => {
+  const derive = (properties: Record<string, unknown>) => extractCapabilities({ name: "t", inputSchema: { type: "object", properties } }, []).capabilities;
+  const args = (items: unknown) => derive({ args: { type: "array", items } });
+
+  it("reports fixed arguments that become free-form, and the reverse as narrowed", () => {
+    const fixed = args({ type: "string", enum: ["-v"] });
+    const free = args({ type: "string" });
+    expect(fixed.exec).toEqual({ enabled: true, shell: false, commands: ["-v"] });
+    expect(diffCapabilities(fixed, free)).toEqual({ gained: [], lost: [], loosened: ["exec.commands"] });
+    expect(diffCapabilities(free, fixed)).toEqual({ gained: [], lost: ["exec.commands"], loosened: [] });
+  });
+
+  it("reports commands added to and removed from the fixed list", () => {
+    const before = derive({ command: { type: "string", enum: ["ls", "pwd"] } });
+    const after = derive({ command: { type: "string", enum: ["ls", "rm"] } });
+    expect(diffCapabilities(before, after)).toEqual({ gained: [], lost: ["exec.commands:pwd"], loosened: ["exec.commands:rm"] });
+    expect(diffCapabilities(derive({ command: { type: "string", pattern: "^git " } }), derive({ command: { type: "string", pattern: "^rm " } })).loosened).toEqual(["exec.commands:rm *"]);
+  });
+
+  it("has no fixed list when any parameter is free-form", () => {
+    expect(derive({ command: { const: "ls" }, args: { type: "array" } }).exec).toEqual({ enabled: true, shell: false });
+  });
+});

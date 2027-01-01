@@ -86,3 +86,12 @@ describe("setJsonc", () => {
     expect(JSON.parse(next)).toEqual({ servers: { a: { command: "y" } } });
   });
 });
+
+describe("setJsonc with a repeated key", () => {
+  it("refuses, since readers use the last copy and the edit would land in the first", () => {
+    const text = '{"servers": {"a": {"command": "x"}, "a": {"command": "y"}}}';
+    expect(() => setJsonc(text, ["servers", "a", "command"], "latch")).toThrow('the key "a" appears 2 times');
+    expect(() => setJsonc(text, ["servers", "a"], undefined)).toThrow("appears 2 times");
+    expect(parseJsonc(setJsonc(text, ["servers", "b"], 1))).toMatchObject({ ok: true, value: { servers: { a: { command: "y" }, b: 1 } } });
+  });
+});

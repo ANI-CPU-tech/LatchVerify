@@ -113,7 +113,7 @@ export async function readEvents(stateDir: string, limit?: number): Promise<Latc
       await handle.close();
     }
   }
-  return limit === undefined ? events : events.slice(events.length - limit);
+  return limit === undefined ? events : events.slice(Math.max(0, events.length - limit));
 }
 
 /** Size and mtime of both log files: changes whenever an event is appended or the log rotates. */

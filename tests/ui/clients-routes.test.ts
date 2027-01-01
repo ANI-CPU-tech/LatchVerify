@@ -52,6 +52,7 @@ describe.skipIf(process.platform === "win32")("the clients and settings API", ()
           answer: "unasked",
           files: [{ path: clientConfigPath("cursor") }],
           servers: [{ id: "weather", program: "node", linked: false, pin: "absent", tools: 0 }],
+          notWrapped: [{ id: "remote", reason: "remote" }],
           problems: [],
         },
       ],

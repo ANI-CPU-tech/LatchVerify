@@ -120,7 +120,20 @@ describe("diffLockfiles", () => {
     after.servers.weather!.tools = tools.filter((tool) => tool.name !== "get_alerts");
     after.servers.weather!.tools.find((tool) => tool.name === "get_forecast")!.hashes.composite = "f".repeat(64);
     after.servers.other = { ...structuredClone(before.servers.weather!), tools: tools.filter((tool) => tool.name === "get_alerts") };
-    expect(diffLockfiles(before, after)).toEqual(["+ other/get_alerts pinned", "- weather/get_alerts removed", "~ weather/get_forecast definition changed"]);
+    expect(diffLockfiles(before, after)).toEqual(["+ other/get_alerts pinned", "- weather/get_alerts removed", "~ weather/get_forecast definition changed", `+ server other added (runs ${before.servers.weather!.program})`]);
     expect(diffLockfiles(before, before)).toEqual([]);
+  });
+
+  it("shows every edit that changes what a proxy lets through", () => {
+    const edited = (edit: (server: LockFile["servers"][string]) => void) => {
+      const after = example();
+      edit(after.servers.weather!);
+      return diffLockfiles(example(), after);
+    };
+    expect(edited((server) => void (server.launch = "f".repeat(64)))).toEqual([expect.stringMatching(/^~ server weather is started differently/)]);
+    expect(edited((server) => void (server.trustOnFirstUse = true))).toEqual(["! server weather will have its tools approved without review on its next run"]);
+    expect(edited((server) => void (server.tools[0]!.capabilities.exec = { enabled: true, shell: true }))).toEqual([expect.stringMatching(/^~ weather\/.* recorded capabilities changed$/)]);
+    expect(edited((server) => void (server.tools[0]!.approvedBy = "x"))).toEqual([]);
+    expect(diffLockfiles(example(), { ...example(), servers: {} })).toContain("- server weather removed");
   });
 });

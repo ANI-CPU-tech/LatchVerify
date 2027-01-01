@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Tone } from "../lib/format";
+import { copyText } from "../lib/clipboard";
 import { describeError } from "../lib/data";
 import { AlertIcon, ArrowRightIcon, RefreshIcon } from "./icons";
 
@@ -116,8 +117,40 @@ export function PanelLink({ href, children }: { href: string; children: ReactNod
   );
 }
 
-/** Dark panel for commands, JSON and other raw text. */
-export function Terminal({ children, label }: { children: ReactNode; label?: string }) {
+/** Copies `text` and says so for two seconds, to screen readers too. */
+export function CopyButton({ text, what, className = "" }: { text: string; what: string; className?: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const timer = window.setTimeout(() => setState("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  return (
+    <button
+      type="button"
+      aria-label={state === "idle" ? `Copy ${what}` : undefined}
+      onClick={() => void copyText(text).then((ok) => setState(ok ? "copied" : "failed"))}
+      className={`${buttonClass("secondary", "sm")} ${className}`}
+    >
+      <span aria-live="polite">{state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}</span>
+    </button>
+  );
+}
+
+/** Dark panel for commands, JSON and other raw text. With `copy`, a button copies that text. */
+export function Terminal({ children, label, copy }: { children: ReactNode; label?: string; copy?: string }) {
+  if (copy !== undefined) {
+    return (
+      <div className="relative">
+        <Terminal label={label}>
+          {/* Room for the button on the first line. */}
+          <span aria-hidden="true" className="float-right h-5 w-16" />
+          {children}
+        </Terminal>
+        <CopyButton text={copy} what={label ?? "command"} className="absolute right-2.5 top-2.5" />
+      </div>
+    );
+  }
   return (
     <pre
       tabIndex={0}
@@ -134,7 +167,7 @@ export function JsonView({ value, label }: { value: unknown; label?: string }) {
   const text = JSON.stringify(value, null, 2);
   const parts = text.split(/("(?:[^"\\]|\\.)*")(\s*:)/g);
   return (
-    <Terminal label={label}>
+    <Terminal label={label} copy={text}>
       {parts.map((part, i) =>
         i % 3 === 1 ? (
           <span key={i} className="text-terminal-accent">

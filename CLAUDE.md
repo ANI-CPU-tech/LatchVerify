@@ -115,7 +115,8 @@ that blocks on every reword gets disabled by its users.
   cannot be used is a problem, reported and never rewritten. Claude Code's per-project servers in
   `~/.claude.json` are extra configs with a `scope`; project `.mcp.json` files are never written
   (shared through git). `writeClientConfig` edits `command` and `args` in place with `setJsonc`;
-  it makes no copy. `findOldBackups` lists `.bak` copies earlier versions left, for the user to
+  it makes no copy. Entries latch cannot wrap (remote, or no readable launch) are listed in `notWrapped` and shown by
+  setup, status and the MCP Servers page, never skipped silently. VS Code builds also have one config per profile. `findOldBackups` lists `.bak` copies earlier versions left, for the user to
   delete. Ids and names: `config/client-ids.ts`, `config/client-names.ts` (light, for startup).
 - Linking: `linkServer` records a server with `program`, `launch` (`launchHash`) and
   `trustOnFirstUse`; the proxy's `pinFirstRun` pins its first complete tool list, holding back every tier-3 tool (trusted
@@ -221,6 +222,9 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
   reloads them all.
 - `lib/api.ts` validates every response with the shared zod schemas
   (`src/schema/event.ts` holds the event log schema for this reason).
+- Overview's headline is `components/StatusHero.tsx`; `overallStatus` (`lib/format.ts`) picks it and says "All clear" only when every source has loaded. Its art never sits behind text.
+- Shortcuts: `lib/shortcuts.ts` (pure rules and the help's list), `lib/shortcutEvent.ts` (DOM side), `components/ShortcutHelp.tsx`
+  (`/` focuses the page's search input, `?` opens the help); the Review page handles J and K. No shortcut may approve or reject.
 - `lib/format.ts` holds the pure view logic (plain-language explanations, server
   summaries). Keep logic there, not in components, so `tests/web/` can test it in node.
 - `lib/simulation.ts` holds the Simulation page's scenario (`RUG_PULL`, built from
@@ -283,7 +287,11 @@ poses are hidden by default, so the still scene is complete. Each theme names it
 in `themes.ts` (`art`): Default Light a balloon, Warm Retro a sailboat, Sunset sun rays and
 geese (the rays thin out along their length, toward the top and the fan's edges), Terminal
 Dark fireflies and a shooting star, Minimal snowfall, Forest Green a stag and
-lake mist. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
+lake mist, FOSS Edition (for MangaloreFOSS, FOSS United Mangalore's yearly event) its own
+scene in place of the lake (`coast`), in its poster's colors: headlands down to a bay, the sun over the
+sea, a wave round the beach, a clock-tower building, palms, shells and a boat; no logo is copied.
+Its easter egg (`components/BannerPlane.tsx`, `lib/easterEgg.ts`): typing "foss" or five taps or clicks on the header's padlock flies a plane towing a
+MANGALORE FOSS banner, once, `aria-hidden` and unclickable. `sceneFor(theme)` gives the time and extra; a test keeps the mapping one to one.
 `AppShell` shows it as a fixed backdrop behind the content column on every page (the sidebar
 stays plain): the art whole at the bottom, its sky stretched to the top as a gradient
 (`--art-sky` to `--art-horizon`), with `starrySky()` stars at night. `PixelLandscape.tsx` draws

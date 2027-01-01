@@ -114,12 +114,12 @@ describe("routeFrame", () => {
     expect(ctx.verified).toBe(false);
   });
 
-  it("matches ids exactly: 2 and \"2\" are different requests", async () => {
+  it("takes an answer with id \"2\" for request 2, as the MCP SDKs do", async () => {
     const { fromClient, fromServer, ctx } = await setup();
     await fromClient({ jsonrpc: "2.0", id: 2, method: "tools/list" });
     await fromServer({ jsonrpc: "2.0", id: "2", result: { tools: poisoned } });
-    expect(ctx.pending).toEqual([]);
-    expect(ctx.inflight.has(2)).toBe(true);
+    expect(ctx.pending).not.toEqual([]);
+    expect(ctx.inflight.has(2)).toBe(false);
   });
 });
 
@@ -760,5 +760,72 @@ describe("notifications/initialized", () => {
     expect(await fromServer({ jsonrpc: "2.0", id: sent[0]!.id, result: { tools: benign } })).toEqual({ action: "drop" });
     expect(ctx.verified).toBe(true);
     expect(await fromClient(call(3, "get_alerts"))).toEqual(FORWARD);
+  });
+});
+
+describe("answers a client would match although they are malformed", () => {
+  // The MCP SDKs convert an answer's id before matching it, and some clients ignore extra members.
+  const list = { jsonrpc: "2.0", id: 2, result: { tools: poisoned } };
+  const { jsonrpc: _tag, ...untagged } = list;
+  it.each([
+    ["the id as a string", 2, { ...list, id: "2" }],
+    ["the id as a padded string", 2, { ...list, id: " 2.0" }],
+    ["a number for a string id", "2", list],
+    ["a method that is not a string", 2, { ...list, method: 5 }],
+    ["a method beside the result", 2, { ...list, method: "x" }],
+    ["no version tag", 2, untagged],
+  ])("checks a tools/list answer with %s", async (_what, id, answer) => {
+    const { ctx, fromClient, fromServer } = await setup();
+    await fromClient({ jsonrpc: "2.0", id, method: "tools/list" });
+    const decision = await fromServer(answer);
+    expect(decision.action).toBe("rewrite");
+    expect(JSON.stringify(decision)).toContain("[LatchVerify] This tool's definition was withheld");
+    expect(ctx.inflight.size).toBe(0);
+  });
+
+  it("matches the exact id first, and no id that is merely similar", async () => {
+    const { ctx, fromClient, fromServer } = await setup();
+    await fromClient({ jsonrpc: "2.0", id: 2, method: "initialize" });
+    await fromClient({ jsonrpc: "2.0", id: "2", method: "tools/list" });
+    expect((await fromServer({ ...list, id: "2" })).action).toBe("rewrite");
+    expect([...ctx.inflight.keys()]).toEqual([2]);
+    for (const other of ["3", "2x", "x"]) expect(await fromServer({ ...list, id: other }), other).toEqual(FORWARD);
+    expect([...ctx.inflight.keys()]).toEqual([2]);
+  });
+});
+
+describe("a definition that cannot be analyzed", () => {
+  it("is queued once, and not again after it is rejected", async () => {
+    const { ctx, listTools } = await setup();
+    const bad = [{ name: "broken", inputSchema: { type: "array" } }];
+    await listTools(bad, 2);
+    const [queued] = ctx.pending;
+    await listTools(bad, 3);
+    expect(ctx.pending).toEqual([queued]);
+    ctx.rejected = addRejection([], queued!, new Date());
+    ctx.pending = [];
+    await listTools(bad, 4);
+    expect(ctx.pending).toEqual([]);
+  });
+});
+
+describe("a batch from the server", () => {
+  const note = { jsonrpc: "2.0", method: "notifications/message", params: {} };
+
+  it("has the tools/list answer inside it checked", async () => {
+    const { ctx, fromClient, fromServer } = await setup();
+    await fromClient({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    const decision = await fromServer([note, { jsonrpc: "2.0", id: 2, result: { tools: poisoned } }]);
+    expect(decision.action).toBe("rewrite");
+    const { message } = decision as unknown as { message: unknown[] };
+    expect(message[0]).toEqual(note);
+    expect(JSON.stringify(message[1])).toContain("definition was withheld");
+    expect(ctx.pending).not.toEqual([]);
+  });
+
+  it("is forwarded as it is when nothing in it changes", async () => {
+    const { fromServer } = await setup();
+    expect(await fromServer([note, { jsonrpc: "2.0", id: 9, result: {} }])).toEqual(FORWARD);
+    expect(await fromServer("[]")).toEqual(FORWARD);
   });
 });

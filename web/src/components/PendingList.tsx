@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 import type { ReviewItem } from "../lib/api";
-import { relativeTime } from "../lib/format";
+import { plural, relativeTime } from "../lib/format";
 import { navKeyTarget } from "../lib/nav";
 import { href } from "../lib/router";
 import { navigate } from "../lib/useRoute";
@@ -40,8 +40,8 @@ export function PendingList({ items, selectedId }: Props) {
               <a
                 href={href({ page: "review", id: change.id })}
                 aria-current={selected ? "true" : undefined}
-                className={`block rounded-md border p-3 transition-colors hover:bg-muted/60 ${
-                  selected ? "border-primary bg-primary/5 shadow-card" : "bg-card"
+                className={`block rounded-md border p-3 bg-card transition-colors hover:bg-muted ${
+                  selected ? "border-primary shadow-card ring-1 ring-primary" : ""
                 }`}
               >
                 <span className="block break-words font-mono text-sm font-semibold">{change.toolName}</span>
@@ -49,7 +49,7 @@ export function PendingList({ items, selectedId }: Props) {
                   <TierBadge tier={change.tier} />
                 </span>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  {change.serverId} · {change.before ? "changed" : "new tool"} · {change.findings.length} findings ·{" "}
+                  {change.serverId} · {change.before ? "changed" : "new tool"} · {change.findings.length > 0 && `${plural(change.findings.length, "finding")} · `}
                   <time dateTime={change.detectedAt}>{relativeTime(change.detectedAt)}</time>
                 </p>
               </a>

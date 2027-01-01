@@ -59,6 +59,13 @@ describe("explainChange", () => {
     expect(explainChange(alerts).details.join(" ")).toContain("auto-passed");
   });
 
+  it("says a new tool is blocked whatever its tier", () => {
+    const fresh = explainChange({ ...alerts, before: null, capabilityDelta: { gained: [], lost: [], loosened: [] } });
+    expect(fresh.details.join(" ")).toContain("The proxy blocked calls to it until you approve this definition.");
+    expect(fresh.tone).toBe("warning");
+    expect(fresh.headline).toContain("a new tool still needs approval");
+  });
+
   it("never reads as all-clear for a blocked change whose capabilities did not move", () => {
     const poisonedText = { ...forecast, capabilityDelta: { gained: [], lost: [], loosened: [] } };
     const explained = explainChange(poisonedText);
@@ -288,7 +295,7 @@ describe("clients on the dashboard", () => {
 
   it("finds the servers latch.lock knows that no client here starts", () => {
     const summaries = serverSummaries(lock, [], []);
-    const report = { clients: [{ id: "cursor" as const, name: "Cursor", answer: "connected" as const, files: [], servers: [server()], problems: [] }] };
+    const report = { clients: [{ id: "cursor" as const, name: "Cursor", answer: "connected" as const, files: [], servers: [server()], notWrapped: [], problems: [] }] };
     expect(unclaimedServers(summaries, report)).toEqual([]);
     expect(unclaimedServers(summaries, { clients: [] }).map((s) => s.id)).toEqual(["weather"]);
     expect(unclaimedServers(summaries, null).map((s) => s.id)).toEqual(["weather"]);

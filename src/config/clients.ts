@@ -59,6 +59,14 @@ export interface ClientConfig extends ClientLocation {
   servers: Record<string, ClientServerEntry>;
   /** Every server id in the map, stdio or not, so a new name never replaces an HTTP server. */
   serverIds: string[];
+  /** The entries of the map latch cannot wrap, so the client starts or reaches them unchecked. Absent when there are none. */
+  notWrapped?: NotWrapped[];
+}
+
+/** A server latch leaves as it is: "remote" has a URL and no process to wrap; "unsupported" has no launch latch can read. */
+export interface NotWrapped {
+  id: string;
+  reason: "remote" | "unsupported";
 }
 
 /** A client config that exists but cannot be used, and why. It is left untouched. */
@@ -90,6 +98,7 @@ export interface Detection {
  * | cline           | <app data>/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json | mcpServers |
  * | cline-cli       | ~/.cline/data/settings/cline_mcp_settings.json                     | mcpServers      |
  * | gemini-cli      | ~/.gemini/settings.json                                            | mcpServers      |
+ * | copilot-cli     | ~/.copilot/mcp-config.json                                         | mcpServers      |
  * | zed             | %APPDATA%/Zed/settings.json, <config>/zed/settings.json            | context_servers |
  * | lm-studio       | ~/.lmstudio/mcp.json                                               | mcpServers      |
  * | amazon-q        | ~/.aws/amazonq/mcp.json, then ~/.aws/amazonq/default.json          | mcpServers      |
@@ -138,6 +147,10 @@ export function clientLocations(client: ClientId, platform: NodeJS.Platform = pr
     // https://geminicli.com/docs/tools/mcp-server/
     case "gemini-cli":
       return at(path.join(home, ".gemini", "settings.json"), "mcpServers");
+    // https://docs.github.com/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers (user
+    // configuration; local servers have type "local" or "stdio"). Checked 2027-01-01.
+    case "copilot-cli":
+      return at(path.join(home, ".copilot", "mcp-config.json"), "mcpServers");
     // https://zed.dev/docs/ai/mcp (context_servers); https://zed.dev/docs/configuring-zed (file location)
     case "zed":
       if (platform === "win32") return at(path.join(appData(), "Zed", "settings.json"), "context_servers");
@@ -186,8 +199,13 @@ function valueAt(root: unknown, keys: readonly string[]): unknown {
  * could not fully read.
  *
  * `servers` holds only the stdio entries latch can wrap: a non-empty string `command`, `type`
- * absent or "stdio", `args` absent or all strings, `env` absent or an object. HTTP/SSE servers
- * and malformed entries stay in the file untouched.
+ * absent, "stdio" or "local", `args` absent, null or all strings, `env` absent, null or an object.
+ * HTTP/SSE servers and entries of any other shape stay in the file untouched and are listed in
+ * `notWrapped`, so the user is told that they run unchecked.
+ *
+ * VS Code and its builds keep one more mcp.json per profile, in profiles/<id>/ beside the default
+ * one (vscode src/vs/platform/userDataProfile/common/userDataProfile.ts). Each is one more config,
+ * with a `scope` naming the profile folder.
  *
  * Claude Code also keeps servers per project in ~/.claude.json, under
  * projects["<project path>"].mcpServers (its "local" scope). Each project with servers there is
@@ -197,7 +215,10 @@ function valueAt(root: unknown, keys: readonly string[]): unknown {
  */
 export async function detectClients(): Promise<Detection> {
   const results = await Promise.all(
-    SUPPORTED_CLIENTS.flatMap((client) => clientLocations(client).map((location) => readClientConfig(client, location))),
+    SUPPORTED_CLIENTS.flatMap((client) => clientLocations(client).map(async (location) => {
+      const profiles = PROFILE_CLIENTS.has(client) ? await profileConfigs(client, location) : [];
+      return [...(await readClientConfig(client, location)), ...profiles];
+    })),
   );
   const detection: Detection = { configs: [], problems: [] };
   for (const result of results.flat()) {
@@ -205,6 +226,17 @@ export async function detectClients(): Promise<Detection> {
     else detection.configs.push(result);
   }
   return detection;
+}
+
+/** Clients that keep an mcp.json per profile. */
+const PROFILE_CLIENTS: ReadonlySet<ClientId> = new Set<ClientId>(["vscode", "vscode-insiders", "vscodium"]);
+
+/** The configs of a VS Code build's profiles, sorted by folder name; `user` is its default profile's file. */
+async function profileConfigs(client: ClientId, user: ClientLocation): Promise<Array<ClientConfig | ConfigProblem>> {
+  const home = join(dirname(user.path), "profiles");
+  const ids = (await readdir(home).catch((): string[] => [])).sort();
+  const found = await Promise.all(ids.map((id) => readClientConfig(client, { ...user, path: join(home, id, basename(user.path)) })));
+  return found.flatMap((results, i) => results.map((result) => ("message" in result ? result : { ...result, scope: `profile ${ids[i]}` })));
 }
 
 /** Claude Code's per-project configs in ~/.claude.json (`root`, the parsed file; `user`, its user-scope config), in file order. */
@@ -217,7 +249,8 @@ function claudeCodeProjects(user: ClientConfig, root: Record<string, unknown>): 
     const serversPath = ["projects", project, "mcpServers"];
     if (!isPlainObject(map)) return [{ client: user.client, path: user.path, message: `keeps "${serversPath.join(".")}" as something other than an object` }];
     if (Object.keys(map).length === 0) return [];
-    return [{ ...user, serversPath, scope: `project ${project}`, servers: stdioServers(map), serverIds: Object.keys(map) }];
+    const { notWrapped: _user, ...base } = user;
+    return [{ ...base, serversPath, scope: `project ${project}`, ...serversOf(map) }];
   });
 }
 
@@ -227,7 +260,8 @@ async function readClientConfig(client: ClientId, { path, serversPath, format }:
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (isErrno(error, "ENOENT")) return [];
+    // ENOTDIR: a stray file where a profile folder would be.
+    if (isErrno(error, "ENOENT") || isErrno(error, "ENOTDIR")) return [];
     return [{ client, path, message: `cannot be read (${(error as NodeJS.ErrnoException).code ?? String(error)})` }];
   }
   const parsed = parseJsonc(text);
@@ -235,7 +269,7 @@ async function readClientConfig(client: ClientId, { path, serversPath, format }:
   if (!isPlainObject(parsed.value)) return [{ client, path, message: "is not a JSON object" }];
   const map = valueAt(parsed.value, serversPath);
   if (map !== undefined && !isPlainObject(map)) return [{ client, path, message: `keeps "${serversPath.join(".")}" as something other than an object` }];
-  const config: ClientConfig = { client, path, serversPath, ...(format === undefined ? {} : { format }), servers: stdioServers(map, format), serverIds: isPlainObject(map) ? Object.keys(map) : [] };
+  const config: ClientConfig = { client, path, serversPath, ...(format === undefined ? {} : { format }), ...serversOf(map, format) };
   return client === "claude-code" ? [config, ...claudeCodeProjects(config, parsed.value)] : [config];
 }
 
@@ -259,7 +293,7 @@ export async function findOldBackups(platform: NodeJS.Platform = process.platfor
   return [...found].sort();
 }
 
-/** Keys under which MCP configs keep their server maps, across clients and project files. */
+/** Keys under which MCP configs keep their server maps, across clients and project files. OpenCode's "mcp" has its own entry format. */
 const SERVER_MAP_KEYS = ["mcpServers", "servers", "context_servers"] as const;
 
 /**
@@ -275,12 +309,25 @@ export async function readServersFile(path: string): Promise<Record<string, Clie
   if (!parsed.ok) throw new Error(`${path} is not valid JSON: ${parsed.error}`);
   if (!isPlainObject(parsed.value)) throw new Error(`${path} is not a JSON object`);
   const servers: Record<string, ClientServerEntry> = {};
-  for (const key of SERVER_MAP_KEYS) {
-    for (const [id, entry] of Object.entries(stdioServers(parsed.value[key]))) {
+  const maps = [...SERVER_MAP_KEYS.map((key) => stdioServers(valueAt(parsed.value, [key]))), stdioServers(valueAt(parsed.value, ["mcp"]), "opencode")];
+  for (const map of maps) {
+    for (const [id, entry] of Object.entries(map)) {
       if (!Object.hasOwn(servers, id)) Object.defineProperty(servers, id, { value: unwrapProxy(entry), enumerable: true, writable: true, configurable: true });
     }
   }
   return servers;
+}
+
+/** A server map as a ClientConfig holds it: the entries latch can wrap, every id, and the ones it cannot wrap. */
+function serversOf(map: unknown, format?: ClientLocation["format"]): Pick<ClientConfig, "servers" | "serverIds" | "notWrapped"> {
+  const servers = stdioServers(map, format);
+  if (!isPlainObject(map)) return { servers, serverIds: [] };
+  const notWrapped = Object.entries(map).flatMap(([id, raw]): NotWrapped[] => {
+    if (Object.hasOwn(servers, id)) return [];
+    const remote = isPlainObject(raw) && raw.command === undefined && ["url", "httpUrl", "serverUrl"].some((key) => typeof raw[key] === "string");
+    return [{ id, reason: remote ? "remote" : "unsupported" }];
+  });
+  return { servers, serverIds: Object.keys(map), ...(notWrapped.length > 0 ? { notWrapped } : {}) };
 }
 
 /**
@@ -302,8 +349,8 @@ function stdioServers(value: unknown, format?: ClientLocation["format"]): Record
       }
       if (!isStdioEntry(raw)) return [];
       const entry: ClientServerEntry = { command: raw.command as string };
-      if (raw.args !== undefined) entry.args = [...(raw.args as string[])];
-      if (raw.env !== undefined) entry.envNames = Object.keys(raw.env as object);
+      if (Array.isArray(raw.args)) entry.args = [...(raw.args as string[])];
+      if (isPlainObject(raw.env)) entry.envNames = Object.keys(raw.env);
       return [[id, entry]];
     }),
   );
@@ -315,9 +362,9 @@ function isStdioEntry(value: unknown): value is Record<string, unknown> {
   return (
     typeof command === "string" &&
     command !== "" &&
-    (type === undefined || type === "stdio") &&
-    (args === undefined || (Array.isArray(args) && args.every((arg) => typeof arg === "string"))) &&
-    (env === undefined || isPlainObject(env))
+    (type === undefined || type === "stdio" || type === "local") &&
+    (args === undefined || args === null || (Array.isArray(args) && args.every((arg) => typeof arg === "string"))) &&
+    (env === undefined || env === null || isPlainObject(env))
   );
 }
 

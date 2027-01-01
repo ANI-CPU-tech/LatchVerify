@@ -24,7 +24,7 @@ import type { LockFile } from "../schema/index.js";
 import { programName } from "../analyze/hash.js";
 import { launchesAs, linkServer, mergeServers, readLockfile, serializeLockfile, writeLockfile } from "../store/lockfile.js";
 import { withStateLock } from "../store/pending.js";
-import { configPlace, oldBackupWarning, plural, printable, problemWarning } from "./text.js";
+import { configPlace, notWrappedWarning, oldBackupWarning, plural, printable, problemWarning } from "./text.js";
 
 export interface InitOptions {
   /** Restrict to one client; default is every detected client. */
@@ -170,6 +170,7 @@ export async function runInit(options: InitOptions): Promise<number> {
   say(pc.bold(`latch init: ${printable(lockfilePath)}${options.dryRun ? pc.yellow(" (dry run: nothing is written)") : ""}`));
   for (const config of configs) {
     say(`  found ${config.client}: ${configPlace(config)} (${plural(Object.keys(config.servers).length, "stdio server")})`);
+    for (const line of notWrappedWarning(config)) say(pc.yellow(line));
   }
   const { servers, skipped } = collectServers(configs);
   // A config that could not be read keeps its servers unprotected: that is not a clean run.

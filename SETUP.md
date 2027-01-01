@@ -149,7 +149,7 @@ without a restart.
 The UI has seven pages: Overview, MCP Servers, Review Queue, Approved Tools, Audit
 Log, Git & CI, and Settings. With `LATCH_DEV=1` set for the API (in `.env`, or before
 `pnpm ui` or `latch review --ui`), two more appear: Simulation rehearses the demo rug pull in
-memory, and Dev Tools adds the demo servers to an MCP client in one click. Settings has six themes plus "Follow system"; the
+memory, and Dev Tools adds the demo servers to an MCP client in one click. Settings has seven themes plus "Follow system"; the
 choice is kept in the browser's local storage.
 
 ### The LatchVerify app: normal and development mode

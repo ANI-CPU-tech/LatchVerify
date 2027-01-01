@@ -6,6 +6,9 @@ import { sceneFor } from "../lib/themes";
 import { NAV_OPEN_DELAY_MS, navKeyTarget } from "../lib/nav";
 import { href, type Page } from "../lib/router";
 import { FlaskIcon, GitIcon, TerminalIcon, HomeIcon, LogIcon, QueueIcon, RefreshIcon, ServerIcon, SettingsIcon, ToolCheckIcon } from "./icons";
+import { BannerPlane, useBannerPlane } from "./BannerPlane";
+import { ShortcutHelp } from "./ShortcutHelp";
+import { ThemeSwatches } from "./ThemeSwatches";
 import { StatusDot, buttonClass } from "./ui";
 
 /** The sections. `devOnly` ones show only in development mode (GET /api/info). */
@@ -41,7 +44,7 @@ function QueueCount() {
       {highRisk && <span aria-hidden="true" className="absolute inset-0 rounded-sm bg-destructive opacity-60 motion-safe:animate-ping" />}
       <span
         key={count}
-        className={`relative rounded-sm px-1.5 font-mono text-xs motion-safe:animate-[nav-pop_0.4s_ease-out] ${highRisk ? "bg-destructive text-destructive-foreground" : "bg-muted text-foreground"}`}
+        className={`relative rounded-sm px-1.5 ring-1 ring-card font-mono text-xs motion-safe:animate-[nav-pop_0.4s_ease-out] ${highRisk ? "bg-destructive text-destructive-foreground" : "bg-muted text-foreground"}`}
         aria-label={`${count} pending`}
       >
         {count}
@@ -151,6 +154,7 @@ export function AppShell({ current, children }: { current: Page; children: React
   const { api, busy, reload } = useData();
   const { theme } = useTheme();
   const scene = sceneFor(theme);
+  const plane = useBannerPlane(theme === "foss");
   const status = API_STATUS[api];
   return (
     <div className="flex min-h-screen flex-col">
@@ -176,6 +180,7 @@ export function AppShell({ current, children }: { current: Page; children: React
               alt=""
               width={24}
               height={24}
+              onClick={plane.tap}
               className="h-6 w-6 [filter:drop-shadow(0_0_1px_hsl(var(--foreground)/0.7))] [image-rendering:pixelated]"
             />
             <span className="font-display text-lg font-bold tracking-tight">LatchVerify</span>
@@ -197,6 +202,7 @@ export function AppShell({ current, children }: { current: Page; children: React
               <RefreshIcon className={busy ? "motion-safe:animate-spin" : undefined} />
               <span className="hidden sm:inline">{busy ? "Loading" : "Refresh"}</span>
             </button>
+            <ShortcutHelp />
           </div>
         </div>
         <nav aria-label="Sections" className="overflow-x-auto border-t px-2 py-1.5 [scrollbar-width:none] md:hidden">
@@ -204,11 +210,19 @@ export function AppShell({ current, children }: { current: Page; children: React
         </nav>
       </header>
 
+      <BannerPlane flight={plane.flight} />
+
       <div className="flex flex-1">
         <aside className="hidden w-56 shrink-0 border-r bg-sidebar md:block">
-          <nav aria-label="Sections" className="sticky top-14 p-3">
-            <NavLinks current={current} layout="sidebar" />
-          </nav>
+          <div className="sticky top-14 flex h-[calc(100vh-3.5rem)] flex-col justify-between gap-6 overflow-y-auto p-3">
+            <nav aria-label="Sections">
+              <NavLinks current={current} layout="sidebar" />
+            </nav>
+            <div className="space-y-2 px-2 pb-2">
+              <p className="text-xs text-muted-foreground">Theme</p>
+              <ThemeSwatches />
+            </div>
+          </div>
         </aside>
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-6xl space-y-6">{children}</div>

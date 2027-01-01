@@ -24,12 +24,26 @@ export function parseJsonc(text: string): { ok: true; value: unknown } | { ok: f
  * out with the file's own indentation and line endings. When a key is added, a comment that ends
  * the line of the value before it moves after the new key (jsonc-parser inserts right after that
  * value); it is moved, never dropped.
+ *
+ * @throws Error when an object on the way to `path` holds the key twice: readers take the last
+ * copy and jsonc-parser edits the first, so the edit would look made and have no effect.
  */
 export function setJsonc(text: string, path: readonly string[], value: unknown): string {
+  refuseRepeatedKeys(text, path);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const indent = text.match(/\n([ \t]+)\S/)?.[1] ?? "  ";
   const formattingOptions = indent.startsWith("\t") ? { insertSpaces: false, tabSize: 1, eol } : { insertSpaces: true, tabSize: indent.length, eol };
   return applyEdits(text, modify(text, [...path], value, { formattingOptions }));
+}
+
+function refuseRepeatedKeys(text: string, path: readonly string[]): void {
+  let node = parseTree(text.replace(/^\ufeff/, ""), [], { allowTrailingComma: true });
+  for (const key of path) {
+    if (node?.type !== "object") return;
+    const found: Node[] = (node.children ?? []).filter((property) => property.children?.[0]?.value === key);
+    if (found.length > 1) throw new Error(`the key ${JSON.stringify(key)} appears ${found.length} times in one object; remove the extra copies first`);
+    node = found[0]?.children?.[1];
+  }
 }
 
 /**

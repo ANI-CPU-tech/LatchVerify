@@ -4,7 +4,7 @@ import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, StatusD
 import { ServerIcon } from "../components/icons";
 import { forgetServer, setClientConnected } from "../lib/api";
 import { describeError, useData } from "../lib/data";
-import { clientAnswer, clientServerStatus, dateTime, relativeTime, serverSummaries, unclaimedServers, type ServerSummary } from "../lib/format";
+import { clientAnswer, clientServerStatus, dateTime, notWrappedReason, relativeTime, serverSummaries, unclaimedServers, visibleText, type ServerSummary } from "../lib/format";
 import { href } from "../lib/router";
 
 /** One server latch.lock knows, as a card: status, program, counts and links. */
@@ -168,9 +168,7 @@ function ClientPanel({ client, summaries, onChanged }: { client: ClientReport; s
         </ul>
         {!connected && (
           <p className="text-sm text-muted-foreground">
-            {client.answer === "unasked" ? "LatchVerify found this client but has not touched it. " : ""}
-            Connect it to start its servers behind the latch proxy; their tools are pinned the first time each one runs. Only the command
-            and arguments of each entry change; its environment, where API keys live, is never read or written.
+            {client.answer === "unasked" ? "LatchVerify found this client but has not touched it." : "Its servers run unchecked until you connect it."}
           </p>
         )}
         {error && (
@@ -183,6 +181,12 @@ function ClientPanel({ client, summaries, onChanged }: { client: ClientReport; s
             {problem}; LatchVerify leaves it unchanged.
           </p>
         ))}
+        {client.notWrapped.length > 0 && (
+          <p className="text-sm text-warning">
+            Not protected by LatchVerify: <span className="break-all font-mono">{client.notWrapped.map((server) => visibleText(server.id)).join(", ")}</span>.{" "}
+            {notWrappedReason(client.notWrapped)}
+          </p>
+        )}
         {client.servers.length === 0 ? (
           <p className="text-sm text-muted-foreground">No stdio servers in this client.</p>
         ) : (
@@ -226,6 +230,39 @@ function ClientPanel({ client, summaries, onChanged }: { client: ClientReport; s
   );
 }
 
+/** Connects, one after another, every client the user was never asked about. One they said no to keeps its own button. */
+function ConnectNew({ clients, onChanged }: { clients: ClientReport[]; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (clients.length < 2 && !error) return null;
+  const connect = async () => {
+    setBusy(true);
+    const failed: string[] = [];
+    for (const client of clients) {
+      try {
+        await setClientConnected(client.id, true);
+      } catch (failure) {
+        failed.push(`${client.name}: ${describeError(failure)}`);
+      }
+    }
+    setError(failed.length > 0 ? failed.join(" ") : null);
+    setBusy(false);
+    onChanged();
+  };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card-glass px-4 py-3 text-sm shadow-card backdrop-blur-sm">
+      <p>
+        <span className="font-medium">{clients.length} clients are not connected yet</span>
+        <span className="text-muted-foreground">: {clients.map((client) => client.name).join(", ")}</span>
+        {error && <span role="alert" className="block text-destructive">{error}</span>}
+      </p>
+      <button type="button" className={buttonClass("primary", "sm")} disabled={busy || clients.length === 0} onClick={() => void connect()}>
+        {busy ? "Connecting..." : "Connect all"}
+      </button>
+    </div>
+  );
+}
+
 /**
  * The MCP clients on this machine, each with the servers it starts, and below them any server
  * latch.lock pins that no client here starts (a project's latch.lock, a removed client). Live
@@ -258,9 +295,18 @@ export function Servers() {
       )}
       {report && report.clients.length > 0 && (
         <div className="space-y-4">
-          {report.clients.map((client) => (
-            <ClientPanel key={client.id} client={client} summaries={byId} onChanged={reload} />
-          ))}
+          <ConnectNew clients={report.clients.filter((client) => client.answer === "unasked")} onChanged={reload} />
+          {report.clients.some((client) => client.answer !== "connected") && (
+            <p className="text-sm text-muted-foreground">
+              Connecting a client starts its servers behind the latch proxy, and their tools are pinned the first time each one runs. Only the
+              command and arguments of each entry change; its environment, where API keys live, is never read or written.
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            {report.clients.map((client) => (
+              <ClientPanel key={client.id} client={client} summaries={byId} onChanged={reload} />
+            ))}
+          </div>
         </div>
       )}
 

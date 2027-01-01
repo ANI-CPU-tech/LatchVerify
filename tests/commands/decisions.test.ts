@@ -113,6 +113,7 @@ describe("latch status", () => {
             { id: "weather", program: "npx", linked: true, pin: "pinned" as const, tools: 2 },
             { id: "notes", program: "node", linked: false, pin: "absent" as const, tools: 0 },
           ],
+          notWrapped: [],
           problems: [],
         },
       ],
@@ -127,7 +128,7 @@ describe("latch status", () => {
     expect(status.pending).toEqual({ total: 2, byTier: { 0: 0, 1: 1, 2: 0, 3: 1 } });
     expect(status.rejected).toBe(1);
     expect(status.lockfile.servers).toBe(Object.keys(example().servers).length);
-    expect(status.clients).toEqual([{ id: "claude-desktop", name: "Claude Desktop", answer: "connected", servers: 2, linked: 1, problems: 0 }]);
+    expect(status.clients).toEqual([{ id: "claude-desktop", name: "Claude Desktop", answer: "connected", servers: 2, linked: 1, notWrapped: 0, problems: 0 }]);
     const { code, text } = await capture((output) => runStatus(options(output)));
     expect(code).toBe(0);
     expect(text).toContain("review queue  2 changes (1 at tier 3, 1 at tier 1)");

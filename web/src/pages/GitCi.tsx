@@ -1,6 +1,6 @@
 import { AlertIcon, CheckIcon, GitIcon, TerminalIcon, ToolCheckIcon } from "../components/icons";
 import { Badge, ErrorState, LoadingState, PageHeader, Panel, Terminal } from "../components/ui";
-import { CI_SNIPPET, VERIFY_EXIT_CODES } from "../lib/ci";
+import { CI_SNIPPET, COMMIT_COMMAND, VERIFY_EXIT_CODES } from "../lib/ci";
 import { useData } from "../lib/data";
 import { approvedToolCount, dateTime, lastApproval, relativeTime } from "../lib/format";
 
@@ -107,7 +107,7 @@ export function GitCi() {
                 </p>
               )}
               {(git.data.modified || !git.data.tracked) && (
-                <Terminal label="Commit command">{`git add latch.lock\ngit commit -m "chore(latch): approve tool changes"`}</Terminal>
+                <Terminal label="Commit command" copy={COMMIT_COMMAND}>{COMMIT_COMMAND}</Terminal>
               )}
             </div>
           )}
@@ -122,7 +122,7 @@ export function GitCi() {
               fails the job on unreviewed drift. Run it on every pull request and on a schedule. Results appear in your CI logs; this
               page does not run it.
             </p>
-            <Terminal label="GitHub Actions steps">{CI_SNIPPET}</Terminal>
+            <Terminal label="GitHub Actions steps" copy={CI_SNIPPET}>{CI_SNIPPET}</Terminal>
           </div>
           <table className="w-full self-start text-left text-sm">
             <caption className="sr-only">latch verify exit codes</caption>

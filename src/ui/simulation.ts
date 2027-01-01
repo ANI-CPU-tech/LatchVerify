@@ -1,4 +1,4 @@
-import { launchHash } from "../analyze/hash.js";
+import { isUnanalyzable, launchHash } from "../analyze/hash.js";
 import { analyzeToolList } from "../proxy/analysis.js";
 import { buildBlockError, shouldBlock } from "../proxy/blocker.js";
 import type { LockFile, PendingChange, SimulatedCall, SimulationRequest, SimulationResult } from "../schema/index.js";
@@ -31,7 +31,10 @@ export function simulateRugPull(request: SimulationRequest, now: Date): Simulati
 
   const first = analyzeToolList(serverId, request.pinned, lock, SIMULATED_SPEC_VERSION, now);
   if (first === null) throw new SimulationInputError("pinned must be a tools/list result with a tools array");
-  for (const { change } of first.changes) lock = applyApproval(lock, change, SIMULATION_REVIEWER, now);
+  for (const { change } of first.changes) {
+    if (isUnanalyzable(change.after.hashes)) throw new SimulationInputError(`pinned tool ${JSON.stringify(change.toolName)} could not be analyzed, so it cannot be approved`);
+    lock = applyApproval(lock, change, SIMULATION_REVIEWER, now);
+  }
 
   const replay = (names: string[], pending: PendingChange[], offset: number): SimulatedCall[] =>
     names.map((toolName, i) => {

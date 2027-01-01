@@ -1,4 +1,5 @@
 import { launchHash, programName } from "../../src/analyze/hash.js";
+import { readServersFile } from "../../src/config/clients.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -277,5 +278,13 @@ describe("latch verify (CLI)", () => {
     });
     expect(result.stderr).toContain("LATCH_UI_PORT must be a port number");
     expect(result.status).toBe(VERIFY_EXIT.error);
+  });
+});
+
+describe("readServersFile", () => {
+  it("reads OpenCode's local servers, whose program and arguments are one array", async () => {
+    const path = join(dir, "opencode.json");
+    await writeFile(path, JSON.stringify({ mcp: { weather: { type: "local", command: ["npx", "-y", "weather"], environment: { KEY: "secret" } }, far: { type: "remote", url: "https://x.dev" } } }));
+    expect(await readServersFile(path)).toEqual({ weather: { command: "npx", args: ["-y", "weather"], envNames: ["KEY"] } });
   });
 });

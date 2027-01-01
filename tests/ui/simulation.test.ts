@@ -63,3 +63,10 @@ describe("simulateRugPull", () => {
     expect(() => simulateRugPull({ ...request, served: [] }, NOW)).toThrow(SimulationInputError);
   });
 });
+
+describe("a pinned tool that cannot be analyzed", () => {
+  it("is refused as bad input, since it could never be approved", () => {
+    const request = { serverId: "weather", pinned: { tools: [{ name: "broken", inputSchema: { type: "array" } }] }, served: { tools: [] }, callsBefore: [], callsAfter: [] };
+    expect(() => simulateRugPull(request as never, new Date())).toThrow('pinned tool "broken" could not be analyzed');
+  });
+});
