@@ -83,13 +83,31 @@ describe.each(ART_EXTRAS.flatMap((extra) => (["day", "night"] as ArtTime[]).map(
   it("only adds layers to the shared scene, inside the canvas and below the top row", () => {
     const names = art.layers.map((layer) => layer.name);
     expect(names).toEqual(ART_LAYERS.filter((name) => names.includes(name)));
-    expect(names.length).toBeGreaterThan(base.layers.length);
-    for (const layer of base.layers) expect(art.layers).toContainEqual(layer);
+    if (extra !== "coast") expect(names.length).toBeGreaterThan(base.layers.length);
+    // The coast is a scene of its own; every other extra leaves the shared one as it is.
+    if (extra !== "coast") for (const layer of base.layers) expect(art.layers).toContainEqual(layer);
     for (const run of allRuns(art)) {
       expect(run.x + run.w).toBeLessThanOrEqual(art.width);
       expect(run.y).toBeGreaterThan(0);
       expect(run.y).toBeLessThan(art.height);
     }
+  });
+});
+
+describe("the coast", () => {
+  const art = landscape("day", "coast");
+  const covered = (names: string[]) => new Set(art.layers.filter((layer) => names.includes(layer.name)).flatMap((layer) => layer.runs.flatMap((run) => Array.from({ length: run.w }, (_, i) => `${run.x + i},${run.y}`))));
+
+  it("fills everything below the horizon, so the page never shows through the sea", () => {
+    const pixels = covered(["land", "sea"]);
+    for (let y = 60; y < art.height; y++) for (let x = 0; x < art.width; x++) if (!pixels.has(`${x},${y}`)) expect.fail(`gap at ${x},${y}`);
+  });
+
+  it("leaves the bay open under the sun and sets the building beside it, where phones still show it", () => {
+    const land = covered(["land"]);
+    expect([255, 268, 281].some((x) => land.has(`${x},50`))).toBe(false);
+    const building = art.layers.find((layer) => layer.name === "coast")!.runs.filter((run) => run.y < 50 && run.x > 300 && run.x < 380);
+    expect(building.length).toBeGreaterThan(10);
   });
 });
 

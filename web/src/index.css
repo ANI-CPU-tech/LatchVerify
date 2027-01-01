@@ -347,21 +347,21 @@
     --terminal-muted: 150 5% 62%;
     --terminal-accent: 170 72% 66%;
     --shadow: 0 1px 2px hsl(0 0% 10% / 0.08), 0 2px 8px hsl(0 0% 10% / 0.05);
-    --art-sky: 42 42% 90%;
-    --art-horizon: 41 46% 80%;
-    --art-glow: 41 48% 74%;
+    --art-sky: 42 42% 91%;
+    --art-horizon: 42 50% 83%;
+    --art-glow: 42 46% 78%;
     --art-sun: 8 78% 72%;
     --art-cloud: 40 60% 96%;
-    --art-haze: 172 50% 84%;
-    --art-far: 170 58% 74%;
-    --art-far-shade: 171 50% 64%;
-    --art-snow: 180 100% 97%;
-    --art-snow-shade: 178 70% 88%;
-    --art-mid: 172 46% 52%;
-    --art-mid-shade: 174 42% 40%;
-    --art-water: 169 72% 70%;
-    --art-near: 41 34% 58%;
-    --art-tree: 176 50% 20%;
+    --art-haze: 41 42% 74%;
+    --art-far: 40 36% 67%;
+    --art-far-shade: 39 32% 59%;
+    --art-snow: 180 60% 99%;
+    --art-snow-shade: 180 90% 88%;
+    --art-mid: 170 60% 63%;
+    --art-mid-shade: 174 36% 46%;
+    --art-water: 169 72% 72%;
+    --art-near: 39 34% 64%;
+    --art-tree: 176 50% 22%;
     --art-bird: 0 0% 20%;
   }
 
