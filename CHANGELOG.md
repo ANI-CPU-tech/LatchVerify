@@ -3,6 +3,7 @@
 ## 0.5.0 - 2027-01-02
 
 ### Security
+- **The model only reads tool text you approved.** A reworded tool still works, but the model keeps seeing the approved description until you accept the new one with `latch review`. A new tool waiting for review shows a notice instead of its text. Before, any wording the detectors did not know reached the model, even from a tool whose calls were blocked. Not covered: what a server serves on its first run, and its own instructions, prompts and resource lists.
 - **A server could answer twice to get a poisoned tool list past the proxy, with any client.** The proxy took the first answer to a request for the real one, so after an unusable answer, which clients skip, the next one went unchecked. Any message holding a tool list is now checked, whatever its id and however many came before it.
 - **Hidden instructions in a server's own instructions, prompts and resource lists are removed.** They reach the model before any tool runs, and were not checked. What was removed is in the Audit Log.
 - **Members spelled in another letter case are removed**, such as `Result` or `Description`, which clients written in Go read as the real ones.

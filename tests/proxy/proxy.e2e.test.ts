@@ -98,6 +98,9 @@ async function run(
 const evil = { args: ["--import", "tsx", join(root, "demo/evil-server.ts")] };
 const echo = { args: ["-e", echoServer(benignTools)] };
 
+/** Never answers tools/list, so its tools stay unverified. */
+const silent = { args: ["-e", echoServer(benignTools).replace("if (m.id === undefined)", 'if (m.id === undefined || m.method === "tools/list")')] };
+
 describe("startProxy", () => {
   it("blocks the rug-pulled get_forecast after list_changed (task Verify)", async () => {
     const { code, messages } = await run(evil, [
@@ -197,7 +200,7 @@ describe("startProxy", () => {
     expect(debug).toContain("[latch] debug: holding tools/call #1 until the server's tools are verified");
     expect(debug).toContain("[latch] debug: client->server tools/call #1: respond");
     stderr.length = 0;
-    await run(echo, [request(1, "tools/call", { name: "nope", arguments: {} }), (out) => waitFor(() => out().includes('"id":1'))], {
+    await run(silent, [request(1, "tools/call", { name: "nope", arguments: {} }), (out) => waitFor(() => out().includes('"id":1'))], {
       logLevel: "warn",
       holdTimeoutMs: 50,
     });
@@ -229,7 +232,6 @@ describe("startProxy", () => {
   });
 
   it("holds calls made before any tool list, then blocks them as unverified on timeout, in order", async () => {
-    const silent = { args: ["-e", echoServer(benignTools).replace("if (m.id === undefined)", 'if (m.id === undefined || m.method === "tools/list")')] };
     const { messages } = await run(
       silent,
       [

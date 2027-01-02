@@ -55,8 +55,10 @@ and diffs **capabilities, not text**:
 A reworded description is noise. A tool that gained unconstrained filesystem read
 is signal.
 
-Phrase matching cannot recognize every hidden instruction: a new wording of text alone can pass.
-New abilities and new free-text inputs are held for review whatever the text says.
+The model reads only tool text you approved. When a tool is reworded it keeps working, and the model
+keeps seeing the approved description until you accept the new one with `latch review`. A hidden
+instruction added later does not get through, however it is worded. What a server serves on its very
+first run is trusted unless a detector objects, so read a new server's tools once with `latch inspect`.
 
 ## How it works
 

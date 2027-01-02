@@ -110,6 +110,7 @@ export function explainChange(change: PendingChange): { headline: string; detail
   // Tier 2's action reads "blocked until reviewed", which would say "until" twice in this sentence.
   const verb = change.tier === 2 || (isNew && change.tier < 2) ? "blocked" : tier.action;
   details.push(`The proxy ${verb} calls to it${blocked ? " until you approve this definition" : ""}.`);
+  if (!blocked) details.push("The model keeps seeing the text you approved until you approve this one, so read it first.");
   return { headline, details, tone };
 }
 

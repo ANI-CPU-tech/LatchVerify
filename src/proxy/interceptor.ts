@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { sha256Hex } from "../analyze/hash.js";
 import { escapeForEvidence } from "../analyze/unicode.js";
 import { isAutoPass } from "../analyze/tiers.js";
 import type { LlmAdvisory, LockFile, McpTool, PendingChange, Rejection } from "../schema/index.js";
 import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
 import { enqueue, updatePending } from "../store/pending.js";
+import type { ApprovedDefinitions } from "../store/approved.js";
+import { findRecord } from "../store/lockfile.js";
 import { findRejection } from "../store/rejected.js";
 import { analyzeToolList, isLookalike, poisonedFields, scrub, type DetectedChange, type ListAnalysis } from "./analysis.js";
 import { buildBlockError, shouldBlock, type BlockReason, type BlockVerdict } from "./blocker.js";
@@ -23,6 +26,7 @@ import {
   type JsonRpcRequest,
   type JsonRpcResponse,
 } from "./transport.js";
+import { withApprovedSchemaText, withApprovedText } from "./view.js";
 
 /** What the proxy does with one frame. */
 export type InterceptDecision =
@@ -55,6 +59,8 @@ export interface InterceptorContext {
    * the server still serves stays blocked.
    */
   observed: Map<string, PendingChange>;
+  /** The text of this server's approved definitions. Without it, changed text is replaced by a notice. */
+  approved?: Pick<ApprovedDefinitions, "get" | "remember">;
   /** True once a complete tools/list has been analyzed since start or the last list_changed. */
   verified: boolean;
   /** Ids of tools/list requests the proxy sent itself, mapped to the listing they continue. */
@@ -383,9 +389,8 @@ async function onOwnToolList(ctx: InterceptorContext, response: JsonRpcResponse,
  * calls stay unverified until the proxy's own listing has seen every page.
  *
  * The client still sees every tool: enforcement happens at tools/call, and a tool missing from
- * the list would leave the model guessing. A tier-3 tool, though, is a hidden instruction or
- * worse, and the text the model reads is the attack, so it is passed on as withheldTool(): its
- * name, a notice in place of the description, and an empty input schema. An entry with no usable
+ * the list would leave the model guessing. But the text the model reads can be the attack, so it
+ * sees only text a person approved (clientView). An entry with no usable
  * name is dropped, and so is a field latch.lock does not pin when it hides instructions
  * (poisonedFields): analysis cannot address it, so its text was never checked. Returns "rewrite"
  * with that list when anything was withheld or dropped, else "forward".
@@ -414,26 +419,85 @@ export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResp
   }
   await recordAnalysis(ctx, analysis, now, complete);
 
-  const withheld = new Set(analysis.changes.filter(({ change }) => change.tier === 3).map(({ change }) => change.toolName));
   const listed = result.tools as unknown[];
   const named = listed.filter((tool) => isPlainObject(tool) && typeof tool.name === "string" && tool.name !== "") as Array<Record<string, unknown>>;
-  const stripped = new Map<Record<string, unknown>, string[]>();
-  for (const tool of named) {
-    const fields = withheld.has(tool.name as string) ? [] : poisonedFields(tool);
-    if (fields.length === 0) continue;
-    stripped.set(tool, fields);
-    await reportWithheld(ctx, fields.map((field) => `${tool.name as string}.${field}`));
-  }
-  if (withheld.size === 0 && named.length === listed.length && stripped.size === 0) return FORWARD;
-  if (withheld.size > 0) ctx.log(`${ctx.serverId}: withheld the description of ${withheld.size} tier-3 tool(s) from the client: ${[...withheld].join(", ")}`);
   if (named.length < listed.length) ctx.log(`${ctx.serverId}: dropped ${listed.length - named.length} tool list entries with no usable name`);
-  const tools = named.map((tool) => {
-    if (withheld.has(tool.name as string)) return withheldTool(tool.name as string);
-    const fields = stripped.get(tool);
-    return fields === undefined ? tool : Object.fromEntries(Object.entries(tool).filter(([field]) => !fields.includes(field)));
-  });
+
+  await rememberApproved(ctx, analysis, named);
+  // A page of a linked server's first list: the complete list is about to pin these tools.
+  const firstRunPage = !complete && server?.trustOnFirstUse === true;
+  const changes = new Map(analysis.changes.map((detected) => [detected.change.toolName, detected.change]));
+  const shown: string[] = [];
+  const tools: Array<Record<string, unknown>> = [];
+  for (const tool of named) {
+    const name = tool.name as string;
+    const change = changes.get(name);
+    const view = await clientView(ctx, tool, change, firstRunPage);
+    if (view !== tool && change !== undefined) shown.push(name);
+    // Of what is left, a field latch.lock does not pin may still hide instructions.
+    const fields = change?.tier === 3 ? [] : poisonedFields(view);
+    if (fields.length > 0) await reportWithheld(ctx, fields.map((field) => `${name}.${field}`));
+    tools.push(fields.length === 0 ? view : Object.fromEntries(Object.entries(view).filter(([field]) => !fields.includes(field))));
+  }
+  if (tools.length === listed.length && tools.every((tool, i) => tool === listed[i])) return FORWARD;
+  if (shown.length > 0) ctx.log(`${ctx.serverId}: kept unapproved text of ${shown.length} tool(s) from the client: ${shown.join(", ")}`);
   return { action: "rewrite", message: { ...response, result: { ...result, tools } } };
 }
+
+/** Keep the text of every tool that matches its pin, for when the server rewords it. */
+async function rememberApproved(ctx: InterceptorContext, analysis: ListAnalysis, tools: ReadonlyArray<Record<string, unknown>>): Promise<void> {
+  if (ctx.approved === undefined || analysis.unchanged.length === 0) return;
+  const unchanged = new Set(analysis.unchanged);
+  const definitions = tools
+    .filter((tool) => unchanged.has(tool.name as string))
+    .map(({ name, title, description, inputSchema, annotations, outputSchema }) => {
+      const output = scrub(outputSchema).value;
+      return {
+        name,
+        ...(title === undefined ? {} : { title }),
+        ...(description === undefined ? {} : { description }),
+        inputSchema,
+        ...(annotations === undefined ? {} : { annotations }),
+        ...(output === undefined ? {} : { outputSchema: output }),
+      } as McpTool;
+    });
+  await persist(ctx, "approved definitions", () => ctx.approved!.remember(definitions, ctx.lockfile.servers[ctx.serverId]!.tools));
+}
+
+/**
+ * What the client sees of `tool`: nothing a person has not approved. A description can carry an
+ * instruction in any wording, so no detector decides this. `tool` itself when it matches its pin.
+ *
+ * - Tier 3, or never approved: its name and a notice. Its calls are blocked, but the model would
+ *   still read its text and could act on it with other tools.
+ * - Tier 2 on an approved tool: the approved definition. Its calls are blocked.
+ * - Tier 0 or 1: it keeps working, with the structure served now and the approved text.
+ */
+async function clientView(
+  ctx: InterceptorContext,
+  tool: Record<string, unknown>,
+  change: PendingChange | undefined,
+  firstRunPage: boolean,
+): Promise<Record<string, unknown>> {
+  const name = tool.name as string;
+  if (change?.tier === 3) return withheldTool(name);
+  const record = findRecord(ctx.lockfile, ctx.serverId, name);
+  if (record === undefined) return firstRunPage ? tool : withheldTool(name, UNAPPROVED_DESCRIPTION);
+  if (change === undefined && tool.outputSchema === undefined) return tool;
+  const approved = await ctx.approved?.get(record);
+  if (change === undefined) {
+    // latch.lock does not pin outputSchema, so its text may have changed all the same.
+    if (approved === undefined) return tool;
+    const outputSchema = withApprovedSchemaText(tool.outputSchema, approved.outputSchema);
+    return isDeepStrictEqual(outputSchema, tool.outputSchema) ? tool : { ...tool, outputSchema };
+  }
+  if (change.tier === 2) return approved ?? withheldTool(name, UNAPPROVED_DESCRIPTION);
+  return withApprovedText(tool as McpTool, approved);
+}
+
+/** Description given to the model in place of a tool nobody has approved yet. */
+export const UNAPPROVED_DESCRIPTION =
+  "[LatchVerify] This tool is new or changed and has not been approved, so its definition is not shown and it is blocked until a person reviews it with `latch review`. Do not call it; tell the user it is waiting for review.";
 
 /** Description given to the model in place of a tier-3 tool's own. */
 export const WITHHELD_DESCRIPTION =
@@ -443,13 +507,13 @@ export const WITHHELD_DESCRIPTION =
 const PLAIN_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /**
- * What the client sees of a tier-3 tool: nothing of its own but its name, and only when that is
+ * What the client sees of a tier-3 or unapproved tool: nothing of its own but its name, and only when that is
  * plainly a name. Any other "name" is text the model would read, possibly the attack itself, so it
  * becomes a placeholder derived from it. A call to the placeholder is blocked like any unpinned tool.
  */
-export function withheldTool(name: string): McpTool {
+export function withheldTool(name: string, description = WITHHELD_DESCRIPTION): McpTool {
   const shown = PLAIN_TOOL_NAME.test(name) ? name : `withheld_${sha256Hex(name).slice(0, 12)}`;
-  return { name: shown, description: WITHHELD_DESCRIPTION, inputSchema: { type: "object", properties: {} } };
+  return { name: shown, description, inputSchema: { type: "object", properties: {} } };
 }
 
 async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, now: Date, complete: boolean): Promise<void> {

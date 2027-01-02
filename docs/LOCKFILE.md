@@ -49,7 +49,8 @@ The schema rejects:
 - two tools with the same name in one server.
 
 Approved records store **hashes and capabilities, not the raw definitions**. The
-lockfile stays small, and its diff is about what matters. When a change is queued
+lockfile stays small, and its diff is about what matters. Each machine keeps the text of approved
+definitions itself (`store/approved.ts`), checked against these hashes. When a change is queued
 the proxy has the live definition in hand, and the review API attaches its text to
 the pending change so the UI can show a description diff (`ReviewItem` in
 `web/src/lib/api.ts`).

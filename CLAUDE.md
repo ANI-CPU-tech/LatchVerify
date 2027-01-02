@@ -71,6 +71,9 @@ a regression test first.
 - **Relative imports inside `src/`** with `.js` extensions. The `@schema/*` alias is
   for `web/` only: `tsc` does not rewrite aliases in emitted JS.
 - **`latch.lock` is committed.** Only `.latch/` is gitignored.
+- **The model reads only approved tool text.** `clientView` (`proxy/interceptor.ts`) and `proxy/view.ts`
+  decide what the client sees of each tool; `store/approved.ts` holds the approved text, used only when
+  it hashes to the pin. Never forward a changed or new tool's own text, whatever its tier.
 - **Annotations are claims.** `readOnlyHint`, `destructiveHint` and `openWorldHint`
   go in `capabilities.declared` and never override derived capabilities.
 

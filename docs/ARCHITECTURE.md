@@ -49,7 +49,7 @@ never stdout, because stdout is the protocol.
 
 | Message | Direction | What LatchVerify does |
 |---|---|---|
-| `tools/list` response | server → client | Capture every tool, extract capabilities, diff against `latch.lock`, queue changes. The list is still forwarded, except that a tier-3 tool reaches the client as its name and a "withheld" notice, never its own description or schema. |
+| `tools/list` response | server → client | Capture every tool, extract capabilities, diff against `latch.lock`, queue changes. The list is still forwarded, but only with text a person approved: a tier-3 or unapproved tool is its name and a notice, a tier-2 change shows the approved definition, and a reworded tool keeps its approved text in the structure served now. |
 | `tools/call` request | client → server | Block when the tool is unpinned or has a pending tier-2+ change. Otherwise forward. |
 | `notifications/tools/list_changed` | server → client | The rug-pull signal. Re-fetch `tools/list` from the server and analyze it before the client acts on the change. Then forward the notification. |
 
@@ -227,8 +227,11 @@ the same OS user as LatchVerify and can read and write the same files:
   trusted to weaken anything: it cannot set `LATCH_INTEGRITY_DIR` or `LATCH_UPDATE_URL`, nor a
   `LATCH_LLM_BASE_URL` for a key from the environment, and `latch setup` and `latch watch` ignore
   its lockfile path. The installed app does not read `.env` at all.
-- **Its tool descriptions.** A tier-3 tool reaches the model as its name and a "withheld"
-  notice, never its own text.
+- **Its tool descriptions.** The model never reads tool text nobody approved (`proxy/view.ts`), so
+  the wording of an attack does not matter. `store/approved.ts` keeps the text of each definition
+  that matched its pin, per user, beside the integrity records. It is used only when it hashes to the
+  pinned record, so editing it gains nothing. Where the text was never seen (a lockfile that came
+  through git, with the server already reworded), a notice takes the description's place.
 - **The review queue.** Editing `pending.json` does not unblock a tier-2 or tier-3 change:
   the proxy re-derives every change from the server's own tool list, and a change it has
   seen stays blocked in memory for the session. Taking a rejection back (`latch rejected remove`,
@@ -237,9 +240,9 @@ the same OS user as LatchVerify and can read and write the same files:
 
 What it cannot do:
 
-- **Recognize every hidden instruction.** Phrase matching catches known wordings, several languages
-  and common encodings; a new wording of text alone can pass. New abilities and new free-text inputs
-  are held for review however the text describes them.
+- **Recognize every hidden instruction where nothing was approved.** A server's first run is trusted
+  on first use, and its `instructions`, prompts and resource lists are not pinned. There, phrase
+  matching catches known wordings, several languages and common encodings; a new wording can pass.
 - **Prevent a same-user attacker.** A program written against LatchVerify can read the
   integrity key, forge a record, or delete one before any proxy has seen it (a proxy accepts
   a lockfile with no record, so lockfiles written before integrity records existed keep

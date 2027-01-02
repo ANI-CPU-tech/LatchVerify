@@ -97,7 +97,8 @@ values hold paths and names.
 
 Text is also checked after undoing HTML entities, base64 and spelled-out letters, and for the same
 requests in other words and in other languages (`rewording.ts`). Phrase matching cannot catch every
-wording of a hidden instruction. What a tool can do is judged from its schema, whatever its text says.
+wording of a hidden instruction, so a changed description is not shown to the model until a person
+accepts it (docs/ARCHITECTURE.md). What a tool can do is judged from its schema, whatever its text says.
 
 `outputSchema`, `_meta` and vendor fields are not hashed, so a change there is not drift. One that
 hides instructions is left out of what the client sees. The same goes for the server's `instructions`,
@@ -136,7 +137,8 @@ tool, whatever its tier.
 
 **Tier 0 auto-pass is mandatory.** Tool descriptions change on nearly every release:
 typo fixes, rewording, better examples. If each of those blocked, users would turn
-LatchVerify off within a week, and then it would protect nothing. The capability set
+LatchVerify off within a week, and then it would protect nothing. The tool keeps working, and the
+model keeps reading the approved text until someone accepts the new one. The capability set
 is what decides whether a change is worth a human's attention.
 
 ## The phantom-drift caching rule

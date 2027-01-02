@@ -7,6 +7,7 @@ import type { LogLevel } from "../config/env.js";
 import { createLogger } from "../log.js";
 import type { LockFile } from "../schema/index.js";
 import { appendEvent } from "../store/events.js";
+import { ApprovedDefinitions } from "../store/approved.js";
 import { LockIntegrity } from "../store/integrity.js";
 import { emptyLockfile, parseLockfile, pinFirstRun, readLockfileText, writeLockfile } from "../store/lockfile.js";
 import { PENDING_FILE, readPending, withStateLock } from "../store/pending.js";
@@ -254,6 +255,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
     specVersion: null,
     stateDir: options.stateDir,
     observed: new Map(),
+    approved: new ApprovedDefinitions(options.lockfilePath, options.serverId),
     verified: false,
     ownRequests: new Map(),
     // Loaded only when the advisory pass is on, so a proxy without it never holds the LLM client.
