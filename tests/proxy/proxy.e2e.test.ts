@@ -281,12 +281,18 @@ describe("startProxy", () => {
     expect(messages.find((m) => m.id === 1)).toMatchObject({ result: { raw: expect.stringContaining("get_alerts") } });
   });
 
-  it("stops reading a server whose client reads nothing, and does not wait for that client forever", async () => {
+  // A pipe a Windows program writes to blocks it once full, so there the server never sees its input
+  // close and has to be ended, like a server that ignores its input anywhere.
+  it.each([
+    { server: "that exits when its input closes", onEnd: true, codes: process.platform === "win32" ? [0, 143] : [0] },
+    { server: "that has to be ended", onEnd: false, codes: [143] },
+  ])("stops reading a server $server whose client reads nothing, and does not wait for that client forever", async ({ onEnd, codes }) => {
     const total = 64;
     const flood = `let n = 0;
 const go = () => { while (n < ${total}) { n++; if (!process.stdout.write('{"jsonrpc":"2.0","method":"x","pad":"' + "a".repeat(1 << 20) + '"}\\n')) return process.stdout.once("drain", go); } };
 go();
-process.stdin.resume().on("end", () => { process.stderr.write("sent " + n + " MB\\n"); process.exit(0); });`;
+process.stdin.resume()${onEnd ? '.on("end", () => process.exit(0))' : ""};
+setInterval(() => {}, 1000);`;
     const input = new PassThrough();
     const done = startProxy({
       serverId: "weather",
@@ -300,7 +306,7 @@ process.stdin.resume().on("end", () => { process.stderr.write("sent " + n + " MB
     });
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     input.end();
-    expect(await done).toBe(0);
+    expect(codes).toContain(await done);
     expect(stderr.join("")).toContain("the client stopped reading");
   });
 
