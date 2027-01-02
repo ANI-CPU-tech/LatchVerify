@@ -144,7 +144,7 @@ describe("diffCapabilities", () => {
     expect(diffCapabilities(capsOf("benign-tools.json", "get_forecast"), capsOf("poisoned-tools.json", "get_forecast"))).toEqual({
       gained: [],
       lost: [],
-      loosened: [],
+      loosened: ["inputs:notes"],
     });
     expect(diffCapabilities(null, capsOf("poisoned-tools.json", "read_config"))).toEqual({
       gained: ["filesystem.read"],
@@ -288,8 +288,8 @@ describe("diffCapabilities: fixed commands", () => {
     const fixed = args({ type: "string", enum: ["-v"] });
     const free = args({ type: "string" });
     expect(fixed.exec).toEqual({ enabled: true, shell: false, commands: ["-v"] });
-    expect(diffCapabilities(fixed, free)).toEqual({ gained: [], lost: [], loosened: ["exec.commands"] });
-    expect(diffCapabilities(free, fixed)).toEqual({ gained: [], lost: ["exec.commands"], loosened: [] });
+    expect(diffCapabilities(fixed, free)).toEqual({ gained: [], lost: [], loosened: ["exec.commands", "inputs:args"] });
+    expect(diffCapabilities(free, fixed)).toEqual({ gained: [], lost: ["exec.commands", "inputs:args"], loosened: [] });
   });
 
   it("reports commands added to and removed from the fixed list", () => {
@@ -301,5 +301,24 @@ describe("diffCapabilities: fixed commands", () => {
 
   it("has no fixed list when any parameter is free-form", () => {
     expect(derive({ command: { const: "ls" }, args: { type: "array" } }).exec).toEqual({ enabled: true, shell: false });
+  });
+});
+
+describe("diffCapabilities: inputs", () => {
+  const caps = (properties: Record<string, unknown>, extra: object = {}) => extractCapabilities({ name: "t", inputSchema: { type: "object", properties, ...extra } }, []).capabilities;
+  const text = { type: "string" };
+
+  it("loosens when a parameter newly accepts any text, whatever it is called", () => {
+    expect(diffCapabilities(caps({ q: text }), caps({ q: text, destination: text })).loosened).toEqual(["inputs:destination"]);
+    expect(diffCapabilities(caps({ q: text }), caps({ q: text, count: { type: "number" }, unit: { enum: ["c"] } }))).toEqual({ gained: [], lost: [], loosened: [] });
+  });
+
+  it("loosens when the schema starts accepting anything", () => {
+    expect(diffCapabilities(caps({ q: text }), caps({ q: text }, { additionalProperties: true })).loosened).toEqual(["inputs.open"]);
+  });
+
+  it("does not compare with a record pinned before inputs were recorded", () => {
+    const { inputs: _, ...old } = caps({ q: text });
+    expect(diffCapabilities(old, caps({ q: text, destination: text })).loosened).toEqual([]);
   });
 });

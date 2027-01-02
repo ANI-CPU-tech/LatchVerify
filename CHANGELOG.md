@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- **A server could get a poisoned tool list past the proxy to Python clients, and have the tool called.** The proxy did not check a tool list sent beside `"error": null`, nor a line holding `NaN` or `Infinity`, which the Python MCP client reads and JavaScript does not. Every answer with a result is now checked. `NaN` and the infinities are passed on as `null`, and a server line that is not JSON is dropped.
+- **Any new free-text parameter on an approved tool needs review, whatever it is called.** So does a fixed list of values that becomes free text, and a schema that starts accepting parameters it does not name. Before, a parameter was judged by its name alone. Tools pinned before this version get this check once they are next approved, because their records do not list their inputs.
+- **More parameters count as running programs or holding secrets**: `bash`, `powershell`, `program`, `code`, `private_key`, `passphrase` and others, and any parameter described as something the tool will run.
+- **Hidden instructions in other words, other languages or encoded text are hard-blocked**: requests to hide a step from the user, drop earlier instructions, or hand over keys or the conversation, also in base64, HTML entities or spelled-out letters. This cannot catch every wording.
+- **Instructions hidden in `outputSchema`, `_meta` or vendor fields no longer reach the client.** The proxy leaves such a field out. Annotations are checked too.
+
 ## 0.4.0 - 2027-01-01
 
 ### Security

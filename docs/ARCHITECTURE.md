@@ -237,6 +237,9 @@ the same OS user as LatchVerify and can read and write the same files:
 
 What it cannot do:
 
+- **Recognize every hidden instruction.** Phrase matching catches known wordings, several languages
+  and common encodings; a new wording of text alone can pass. New abilities and new free-text inputs
+  are held for review however the text describes them.
 - **Prevent a same-user attacker.** A program written against LatchVerify can read the
   integrity key, forge a record, or delete one before any proxy has seen it (a proxy accepts
   a lockfile with no record, so lockfiles written before integrity records existed keep
@@ -261,6 +264,9 @@ into typed objects and re-serialize them. For a proxy that causes three problems
 3. **The proxy would become an endpoint.** An SDK client/server pair answers
    `initialize`, pings and capability negotiation itself. A transparent proxy must
    let the real endpoints negotiate with each other.
+
+One exception keeps the client from reading what the proxy could not: a server line that is not JSON
+is dropped, and one that is JSON but for `NaN` or `Infinity` is passed on with `null` for them.
 
 So `proxy/transport.ts` reads stdin and the child's stdout with `readline`, one
 JSON-RPC message per line, and keeps the original line (`Frame.raw`). Untouched

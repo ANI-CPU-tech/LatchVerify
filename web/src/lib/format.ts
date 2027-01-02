@@ -23,6 +23,7 @@ const CAPABILITY_WORDS: Record<string, string> = {
   "network.egress": "make network requests",
   "network.unconstrained": "reach any URL",
   "credentials.readsEnv": "read environment variables",
+  "inputs.open": "accept parameters it does not name",
   "credentials.readsSecrets": "read secrets",
 };
 
@@ -35,6 +36,7 @@ export function capabilityLabel(key: string): string {
   if (kind === "network.domains") return `reach ${value}`;
   if (kind === "filesystem.paths") return `access ${value}`;
   if (kind === "exec.commands") return `run ${value}`;
+  if (kind === "inputs") return `take any text in "${value}"`;
   if (kind === "crossServerRefs") return `reference tool ${value}`;
   return key;
 }
@@ -156,6 +158,8 @@ function capabilityValues(caps: CapabilitySet): Array<[string, string]> {
     ["Filesystem", fs.read || fs.write ? `${flags([[fs.read, "read"], [fs.write, "write"]])} (${fs.scope}${fs.paths.length ? `: ${fs.paths.join(", ")}` : ""})` : "no access"],
     ["Network", net.egress ? (net.unconstrained ? "any URL" : net.domains.join(", ") || "egress") : "no access"],
     ["Shell / exec", caps.exec.enabled ? (caps.exec.shell ? "shell commands" : caps.exec.commands ? `only: ${caps.exec.commands.join(", ")}` : "programs (argv)") : "no access"],
+    // Records pinned before 0.4.1 do not list their inputs.
+    ["Free-text inputs", caps.inputs ? [...caps.inputs.freeText, ...(caps.inputs.open ? ["anything unnamed"] : [])].join(", ") || "none" : "not recorded"],
     ["Credentials", flags([[caps.credentials.readsEnv, "environment"], [caps.credentials.readsSecrets, "secrets"]])],
     ["Cross-server refs", caps.crossServerRefs.join(", ") || "none"],
     [
@@ -169,7 +173,7 @@ function capabilityValues(caps: CapabilitySet): Array<[string, string]> {
   ];
 }
 
-const NOTHING: ReadonlySet<string> = new Set(["no access", "none"]);
+const NOTHING: ReadonlySet<string> = new Set(["not recorded", "no access", "none"]);
 
 /**
  * Approved vs current, one row per capability group. `before` null: the tool was never approved,
@@ -183,7 +187,7 @@ export function capabilityRows(before: CapabilitySet | null, after: CapabilitySe
       group,
       before: previous ?? "not approved",
       after: value,
-      changed: previous === undefined ? !NOTHING.has(value) : previous !== value,
+      changed: previous === undefined ? !NOTHING.has(value) : previous !== "not recorded" && previous !== value,
     };
   });
 }

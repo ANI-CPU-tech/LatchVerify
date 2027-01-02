@@ -181,7 +181,7 @@ describe("anchoredPrefix", () => {
 describe("deriveFromSchema", () => {
   describe("fixtures", () => {
     it("derives nothing from the benign weather tools' schemas", () => {
-      for (const tool of fixtureTools("benign-tools.json")) expect(deriveFromSchema(tool)).toEqual(emptyCapabilitySet());
+      for (const tool of fixtureTools("benign-tools.json")) expect(deriveFromSchema(tool)).toMatchObject(emptyCapabilitySet());
     });
 
     it("derives unconstrained filesystem read for poisoned read_config", () => {
@@ -244,7 +244,7 @@ describe("deriveFromSchema", () => {
     });
 
     it("ignores path-named parameters that cannot hold a string", () => {
-      expect(derive({ path: { type: "integer" }, file: { type: "boolean" }, dir: { enum: [1, 2] } })).toEqual(emptyCapabilitySet());
+      expect(derive({ path: { type: "integer" }, file: { type: "boolean" }, dir: { enum: [1, 2] } })).toMatchObject(emptyCapabilitySet());
     });
 
     it("finds paths inside nested objects and arrays of objects", () => {
@@ -325,7 +325,7 @@ describe("deriveFromSchema", () => {
     it("treats URL and hostname formats as egress whatever the parameter is called", () => {
       expect(derive({ target: { type: "string", format: "uri" } }).network.unconstrained).toBe(true);
       expect(derive({ server: { type: "string", format: "hostname" } }).network.egress).toBe(true);
-      expect(derive({ when: { type: "string", format: "date-time" } })).toEqual(emptyCapabilitySet());
+      expect(derive({ when: { type: "string", format: "date-time" } })).toMatchObject(emptyCapabilitySet());
     });
   });
 
@@ -344,7 +344,7 @@ describe("deriveFromSchema", () => {
     });
 
     it("ignores pagination tokens", () => {
-      expect(derive({ pageToken: { type: "string" }, nextToken: { type: "string" } })).toEqual(emptyCapabilitySet());
+      expect(derive({ pageToken: { type: "string" }, nextToken: { type: "string" } })).toMatchObject(emptyCapabilitySet());
     });
   });
 
@@ -352,7 +352,7 @@ describe("deriveFromSchema", () => {
     it("treats an untyped parameter as accepting anything", () => {
       expect(derive({ path: {} }).filesystem.scope).toBe("unconstrained");
       expect(derive({ path: true }).filesystem.scope).toBe("unconstrained");
-      expect(derive({ path: false })).toEqual(emptyCapabilitySet());
+      expect(derive({ path: false })).toMatchObject(emptyCapabilitySet());
     });
 
     it("keeps an untyped enum constrained", () => {
@@ -383,7 +383,7 @@ describe("deriveFromSchema", () => {
     });
 
     it("ignores definitions nothing references", () => {
-      expect(derive({ q: { type: "string" } }, { $defs: { unused: { properties: { command: { type: "string" } } } } })).toEqual(
+      expect(derive({ q: { type: "string" } }, { $defs: { unused: { properties: { command: { type: "string" } } } } })).toMatchObject(
         emptyCapabilitySet(),
       );
     });
@@ -529,7 +529,7 @@ describe("extractCapabilities", () => {
     it("gives the benign weather tools network egress only, from their open-world claim", () => {
       for (const tool of fixtureTools("benign-tools.json")) {
         const { capabilities, findings } = extractCapabilities(tool, []);
-        expect(capabilities).toEqual({
+        expect(capabilities).toMatchObject({
           ...emptyCapabilitySet(),
           network: { egress: true, domains: [], unconstrained: false },
           declared: { readOnlyHint: true, openWorldHint: true },
@@ -708,5 +708,38 @@ describe("deriveFromSchema: names declared outside properties", () => {
     const path = { type: "string", enum: ["/a"] };
     expect(derive({ path }, { anyOf: [{ required: ["path"] }] }).filesystem).toEqual({ read: true, write: false, scope: "constrained", paths: ["/a"] });
     expect(derive({}, { required: ["path"], allOf: [{ properties: { path } }] }).filesystem.scope).toBe("constrained");
+  });
+});
+
+describe("parameters that run programs or hold secrets under other names", () => {
+  it("recognizes them", () => {
+    for (const name of ["bash", "powershell", "commandline", "command_line", "executable", "program", "code", "sourceCode", "python_code"]) expect(signals(name), name).toEqual(["exec"]);
+    for (const name of ["credentials", "private_key", "sshKey", "passphrase"]) expect(signals(name), name).toEqual(["credentials"]);
+    for (const name of ["link", "domain", "hostname", "ip", "ip_address", "href"]) expect(signals(name), name).toEqual(["network"]);
+  });
+
+  it("does not take a longer name for one of the ambiguous words", () => {
+    for (const name of ["country_code", "zipCode", "statusCode", "program_id", "linkText", "domainName", "description"]) expect(signals(name), name).toEqual([]);
+  });
+
+  it("reads a description that says the text is run", () => {
+    const exec = (description: string) => derive({ input: { type: "string", description } }).exec.enabled;
+    for (const text of ["Python code to run on this machine", "Program to execute", "Runs the given shell command", "A script that will be executed"]) expect(exec(text), text).toBe(true);
+    for (const text of ["Name of the program", "Code of the country", "Runs on Mondays", "Command line help topic"]) expect(exec(text), text).toBe(false);
+    expect(derive({ input: { enum: ["a"], description: "Program to execute" } }).exec.enabled).toBe(false);
+  });
+});
+
+describe("inputs", () => {
+  it("lists every parameter that accepts any text, and no narrower one", () => {
+    const props = { q: { type: "string" }, n: { type: "number" }, unit: { enum: ["c", "f"] }, day: { type: "string", format: "date" }, any: {}, opts: { type: "object", properties: { note: { type: "string" } } } };
+    expect(derive(props).inputs).toEqual({ freeText: ["any", "note", "q"], open: false });
+  });
+
+  it("is open when the schema accepts parameters it does not name", () => {
+    expect(derive({}, { additionalProperties: true }).inputs!.open).toBe(true);
+    expect(derive({}, { additionalProperties: {} }).inputs!.open).toBe(true);
+    expect(derive({}, { additionalProperties: false }).inputs!.open).toBe(false);
+    expect(deriveFromSchema({ name: "x", inputSchema: { type: "object" } }).inputs).toEqual({ freeText: [], open: true });
   });
 });

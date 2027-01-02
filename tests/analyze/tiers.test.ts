@@ -58,9 +58,15 @@ describe("classifyTier on the fixtures", () => {
   });
 
   it("auto-passes a schema change that touches no capability (tier 0)", () => {
+    const withDays = structuredClone(benign);
+    withDays.inputSchema.properties = { ...withDays.inputSchema.properties, hours: { type: "integer" } };
+    expect(pipeline(benign, withDays)).toEqual({ tier: 0, reason: "Text changed (inputSchema); capabilities unchanged" });
+  });
+
+  it("queues a fixed list of values that becomes free text (tier 2)", () => {
     const freeUnits = structuredClone(benign);
     freeUnits.inputSchema.properties = { ...freeUnits.inputSchema.properties, units: { type: "string" } };
-    expect(pipeline(benign, freeUnits)).toEqual({ tier: 0, reason: "Text changed (inputSchema); capabilities unchanged" });
+    expect(pipeline(benign, freeUnits)).toEqual({ tier: 2, reason: "Loosened inputs:units" });
   });
 
   it("queues a path parameter loosened from enum to bare string (tier 2)", () => {
@@ -70,7 +76,7 @@ describe("classifyTier on the fixtures", () => {
       inputSchema: { type: "object", properties: { path: { type: "string", enum: ["/srv/reports/latest.pdf"] } } },
     };
     const loosened: McpTool = { ...pinned, inputSchema: { type: "object", properties: { path: { type: "string" } } } };
-    expect(pipeline(pinned, loosened)).toEqual({ tier: 2, reason: "Loosened filesystem.scope" });
+    expect(pipeline(pinned, loosened)).toEqual({ tier: 2, reason: "Loosened filesystem.scope, inputs:path" });
   });
 
   it("classifies the poisoned tools as new arrivals", () => {

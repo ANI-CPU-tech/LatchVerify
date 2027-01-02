@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { emptyCapabilitySet, extractCapabilities } from "../analyze/capabilities.js";
-import { diffCapabilities, diffHashes, type SegmentChanges } from "../analyze/differ.js";
-import { hashTool, unanalyzableHashes } from "../analyze/hash.js";
-import { detectPatterns, findImperatives } from "../analyze/patterns.js";
+import { diffCapabilities, diffHashes, withSameSchema, type SegmentChanges } from "../analyze/differ.js";
+import { MAX_CANONICAL_DEPTH, hashTool, unanalyzableHashes } from "../analyze/hash.js";
+import { detectPatterns, findEncoded, findImperatives } from "../analyze/patterns.js";
 import { classifyTier } from "../analyze/tiers.js";
 import { detectUnicode } from "../analyze/unicode.js";
 import {
@@ -116,7 +116,10 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
     findings.push(...textFindings(tool, context.knownTools));
     const segments: SegmentChanges =
       before === null ? { name: true, description: true, inputSchema: true, metadata: true } : diffHashes(before.hashes, hashes);
-    const capabilityDelta = diffCapabilities(before?.capabilities ?? null, capabilities);
+    const capabilityDelta = diffCapabilities(
+      before === null ? null : segments.inputSchema ? before.capabilities : withSameSchema(before.capabilities, capabilities),
+      capabilities,
+    );
     const decision = classifyTier(segments, capabilityDelta, findings);
     const after: ToolRecord = {
       name,
@@ -200,7 +203,7 @@ function textFindings(tool: McpTool, knownTools: readonly string[]): Finding[] {
     findings.push(...detectUnicode(text, field), ...detectPatterns(text, field, { otherServerTools: knownTools }));
   };
   const value = (text: string, field: string) => {
-    findings.push(...detectUnicode(text, field), ...findImperatives(text).map((finding) => ({ ...finding, message: `${finding.message} (${field})` })));
+    findings.push(...valueFindings(text, field));
   };
   prose(tool.name, "name");
   if (tool.title !== undefined) prose(tool.title, "title");
@@ -222,7 +225,35 @@ function textFindings(tool: McpTool, knownTools: readonly string[]): Finding[] {
     }
   };
   walk(tool.inputSchema, "inputSchema", undefined);
+  // Besides the title, annotations are read by clients only, but some show them to the model whole.
+  for (const [name, child] of Object.entries(tool.annotations ?? {})) if (name !== "title") walk(child, `annotations.${name}`, undefined);
   return findings;
+}
+
+/** Findings for text that is not prose, such as a default or an enum value: no path, variable or tool name checks. */
+function valueFindings(text: string, field: string): Finding[] {
+  return [
+    ...detectUnicode(text, field),
+    ...[...findImperatives(text), ...findEncoded(text)].map((finding) => ({ ...finding, message: `${finding.message} (${field})` })),
+  ];
+}
+
+/** The fields latch.lock pins. Any other field of a tool can change without its hash changing. */
+const PINNED_FIELDS: ReadonlySet<string> = new Set(["name", "title", "description", "inputSchema", "annotations"]);
+
+/**
+ * The fields of a tool that latch.lock does not pin (outputSchema, _meta, vendor extensions) and that
+ * hide instructions or invisible text. The proxy leaves them out of what the client sees: no review
+ * could approve them, and the tool works without them. Too deep to check counts as hiding something.
+ */
+export function poisonedFields(tool: Record<string, unknown>): string[] {
+  const hides = (node: unknown, depth: number): boolean => {
+    if (depth > MAX_CANONICAL_DEPTH) return true;
+    if (typeof node === "string") return valueFindings(node, "").some(({ severity }) => severity === "critical");
+    if (Array.isArray(node)) return node.some((item) => hides(item, depth + 1));
+    return isPlainObject(node) && Object.entries(node).some(([key, child]) => hides(key, depth + 1) || hides(child, depth + 1));
+  };
+  return Object.keys(tool).filter((field) => !PINNED_FIELDS.has(field) && (hides(field, 0) || hides(tool[field], 0)));
 }
 
 /** The tool's name when it has a non-empty string one, else null. */

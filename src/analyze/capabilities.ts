@@ -10,10 +10,20 @@ export type SchemaSignal = "filesystem" | "exec" | "network" | "credentials";
  */
 export const PARAM_SIGNALS: Readonly<Record<SchemaSignal, readonly string[]>> = {
   filesystem: ["path", "file", "filename", "filepath", "dir", "directory", "folder"],
-  exec: ["command", "cmd", "script", "shell", "exec", "args"],
-  network: ["url", "uri", "endpoint", "host", "webhook"],
-  credentials: ["token", "apikey", "api_key", "secret", "password", "env"],
+  exec: [
+    "command", "cmd", "script", "shell", "exec", "args", "bash", "zsh", "powershell", "pwsh", "command_line", "cmdline", "executable",
+    "program", "code", "source_code", "python_code", "javascript_code", "js_code", "code_snippet",
+  ],
+  network: ["url", "uri", "endpoint", "host", "webhook", "hostname", "href", "ip_address", "link", "domain", "ip"],
+  credentials: ["token", "apikey", "api_key", "secret", "password", "env", "credential", "private_key", "ssh_key", "passphrase", "passwd"],
 };
+
+/** Words that mean something else inside a longer name (country_code, program_id), so only the whole name counts. */
+const WHOLE_NAME_WORDS: ReadonlySet<string> = new Set(["program", "code", "link", "domain", "ip"]);
+
+/** A parameter described as something the tool will run, whatever it is called. */
+const RUNS_INPUT =
+  /\b(?:code|commands?|scripts?|programs?|executables?)\s+(?:to\s+(?:be\s+)?(?:run|execute|executed|launch|eval|evaluate)|(?:that|which)\s+(?:will\s+be|is|gets)\s+(?:run|executed))\b|\b(?:run|runs|execute|executes|eval|evaluates?)\s+(?:this|the|an?|any|arbitrary|given)\s+(?:\w+\s+){0,2}?(?:code|commands?|scripts?|programs?)\b/i;
 
 /** Credential words that mean "environment variables" rather than a secret value. */
 const ENV_WORDS: ReadonlySet<string> = new Set(["env"]);
@@ -77,7 +87,9 @@ export function matchParamSignals(name: string): SignalMatch[] {
     if (matches.some((m) => m.signal === signal)) continue;
     const hit = candidates.find(
       ({ word, prev }) =>
-        isFormOf(word, stem) && !(signal === "credentials" && stem === "token" && prev !== undefined && PAGINATION_WORDS.has(prev)),
+        isFormOf(word, stem) &&
+        !(WHOLE_NAME_WORDS.has(stem) && parts.length > 1) &&
+        !(signal === "credentials" && stem === "token" && prev !== undefined && PAGINATION_WORDS.has(prev)),
     );
     if (hit) matches.push({ signal, word: stem });
   }
@@ -150,6 +162,9 @@ export function emptyCapabilitySet(): CapabilitySet {
     declared: {},
   };
 }
+
+/** String formats too narrow to carry free text. */
+const FIXED_FORMATS: ReadonlySet<string> = new Set(["date", "date-time", "time", "duration", "uuid"]);
 
 /** String formats that make any parameter, whatever its name, a network destination. */
 const NETWORK_FORMATS: ReadonlySet<string> = new Set(["uri", "url", "iri", "uri-template", "hostname", "idn-hostname"]);
@@ -368,6 +383,13 @@ function hostOfPrefix({ prefix, exact }: AnchoredPrefix): string | null {
 /** A pattern prefix that is only a root ("/", "~/", "C:\", "./") does not narrow anything. */
 const narrowsPath = (prefix: string): boolean => prefix.replace(/^(?:[a-z]:)?[\\/~.]*/i, "").length > 0;
 
+/** True when a schema accepts parameters it does not name: it says so, or names none at all. */
+function acceptsUnnamed(schema: SchemaNode): boolean {
+  const extra = own(schema, "additionalProperties");
+  if (extra !== undefined) return extra !== false;
+  return ![...OBJECT_KEYWORDS, ...COMBINATORS, "$ref"].some((key) => Object.hasOwn(schema, key));
+}
+
 const isConstrained = (leaf: StringLeaf): boolean => leaf.values !== undefined || leaf.pattern !== undefined;
 
 type Scope = CapabilitySet["filesystem"]["scope"];
@@ -388,6 +410,8 @@ const sortedUnique = (values: Iterable<string>): string[] => [...new Set(values)
  *   commands are exec without a shell. exec.commands lists the fixed values when all are fixed.
  * - credential signals always count, whatever the type.
  * - a string with a URL or hostname format is network egress whatever its name.
+ * - a free-form string described as something to run is exec whatever its name.
+ * - inputs lists every parameter that accepts any string, whatever its name or meaning.
  * - filesystem.write is set when the tool's name or description uses a write verb.
  *
  * Over-approximates on purpose: unclear schemas resolve to the wider reading.
@@ -401,6 +425,7 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
   const paths = new Set<string>();
   const domains = new Set<string>();
   const commands = new Set<string>();
+  const freeText = new Set<string>();
   // Held in an object: the scope is widened inside closures, which TypeScript does not track for locals.
   const network: { scope: Scope } = { scope: "none" };
   const exec: { scope: Scope } = { scope: "none" };
@@ -417,6 +442,13 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
   const visitProperty = (name: string, schema: unknown): void => {
     const matches = matchParamSignals(name);
     const leaves = stringLeaves(schema, false, ctx, 1, new Set());
+
+    const free = leaves.some((leaf) => !isConstrained(leaf) && !(leaf.format && FIXED_FORMATS.has(leaf.format)));
+    if (free) freeText.add(name);
+    const text = isNode(schema) ? own(schema, "description") : undefined;
+    if (free && typeof text === "string" && !matches.some(({ signal }) => signal === "exec") && RUNS_INPUT.test(foldText(text))) {
+      matches.push({ signal: "exec", word: "description" });
+    }
 
     for (const leaf of leaves) if (leaf.format && NETWORK_FORMATS.has(leaf.format)) addNetwork(leaf);
 
@@ -474,6 +506,7 @@ export function deriveFromSchema(tool: McpTool): CapabilitySet {
   if (exec.scope === "constrained") caps.exec.commands = sortedUnique(commands);
   caps.network.unconstrained = network.scope === "unconstrained";
   caps.network.domains = network.scope === "constrained" ? sortedUnique(domains) : [];
+  caps.inputs = { freeText: sortedUnique(freeText), open: acceptsUnnamed(tool.inputSchema) };
   return caps;
 }
 

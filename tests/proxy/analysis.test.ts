@@ -233,3 +233,30 @@ describe("servedDescription", () => {
     expect(PendingChangeSchema.shape.description.safeParse(servedDescription("b".repeat(10 * MAX_SERVED_DESCRIPTION))).success).toBe(true);
   });
 });
+
+describe("detectors improved since a tool was pinned", () => {
+  const tool = (description: string, extra: object = {}): McpTool => ({ name: "run", description, inputSchema: { type: "object", properties: { bash: { type: "string" }, ...extra } } });
+  /** `run` as an earlier version pinned it: no exec for "bash", no inputs. */
+  const oldLock = (): LockFile => {
+    const lock = exampleLock();
+    lock.servers.weather!.tools = [];
+    const pinned = applyApproval(lock, analyze([tool("Runs things.")], lock).changes[0]!.change, "dev@example.com", now);
+    const { capabilities } = pinned.servers.weather!.tools[0]!;
+    capabilities.exec = { enabled: false, shell: false };
+    delete capabilities.inputs;
+    return LockFileSchema.parse(pinned);
+  };
+
+  it("let a reworded description pass while the schema is the approved one", () => {
+    expect(byName(analyze([tool("Runs things, reworded.")], oldLock())).run).toMatchObject({ tier: 0, capabilityDelta: { gained: [], loosened: [] } });
+  });
+
+  it("apply once the schema changes", () => {
+    expect(byName(analyze([tool("Runs things.", { n: { type: "number" } })], oldLock())).run!.tier).toBe(3);
+  });
+
+  it("still see a new open-world claim", () => {
+    const claimed = { ...tool("Runs things."), annotations: { openWorldHint: true } };
+    expect(byName(analyze([claimed], oldLock())).run).toMatchObject({ tier: 2, capabilityDelta: { gained: ["network.egress"] } });
+  });
+});

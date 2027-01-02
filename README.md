@@ -49,11 +49,14 @@ and diffs **capabilities, not text**:
 |---|---|---|
 | Description reworded, capabilities identical | 0 | auto-pass, logged |
 | Capability narrowed or constraint added | 1 | auto-pass, logged |
-| New capability, or constraint loosened | 2 | blocked, queued for review |
+| New capability or free-text input, or constraint loosened | 2 | blocked, queued for review |
 | Hidden instruction, Unicode obfuscation, cross-server reference, exec/credential gain | 3 | hard block, alert |
 
 A reworded description is noise. A tool that gained unconstrained filesystem read
 is signal.
+
+Phrase matching cannot recognize every hidden instruction: a new wording of text alone can pass.
+New abilities and new free-text inputs are held for review whatever the text says.
 
 ## How it works
 

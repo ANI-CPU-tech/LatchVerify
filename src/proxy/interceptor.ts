@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "../analyze/hash.js";
+import { escapeForEvidence } from "../analyze/unicode.js";
 import { isAutoPass } from "../analyze/tiers.js";
 import type { LlmAdvisory, LockFile, McpTool, PendingChange, Rejection } from "../schema/index.js";
 import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
 import { enqueue, updatePending } from "../store/pending.js";
 import { findRejection } from "../store/rejected.js";
-import { analyzeToolList, type DetectedChange, type ListAnalysis } from "./analysis.js";
+import { analyzeToolList, poisonedFields, type DetectedChange, type ListAnalysis } from "./analysis.js";
 import { buildBlockError, shouldBlock, type BlockReason, type BlockVerdict } from "./blocker.js";
 import {
   isJsonRpcId,
   isNotification,
   isRequest,
   isResponse,
+  parseLenient,
   parseLine,
   type Direction,
   type Frame,
@@ -112,7 +114,9 @@ const TRACKED_METHODS: ReadonlySet<string> = new Set(["initialize", "tools/list"
  * matched via ctx.inflight goes to onToolsList; notifications/tools/list_changed goes to
  * onToolsListChanged.
  *
- * Everything else, and every unparseable frame, is "forward".
+ * A server line that is not JSON is never forwarded: a client with a more lenient parser could read
+ * in it what the proxy could not check. Python reads NaN and Infinity, which JSON does not have, so
+ * those become null and the line goes on as the proxy read it. Everything else is "forward".
  */
 export async function routeFrame(ctx: InterceptorContext, direction: Direction, frame: Frame): Promise<InterceptDecision> {
   const { message } = frame;
@@ -127,6 +131,7 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
       return FORWARD;
     }
     if (isBatch(frame.raw)) return onServerBatch(ctx, JSON.parse(frame.raw) as unknown[]);
+    if (!isJson(frame.raw)) return onUnreadable(ctx, frame.raw);
     // No version tag, but a lenient client may still read it as the answer to its tools/list.
     const untagged = jsonObject(frame.raw);
     return untagged !== undefined && isAnswer(untagged) ? onAnswer(ctx, untagged as JsonRpcResponse) : FORWARD;
@@ -151,6 +156,22 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     return onToolsListChanged(ctx, message);
   }
   return FORWARD;
+}
+
+/** Connections already told that the server writes lines that are not JSON, which a server may do thousands of times. */
+const warnedUnreadable = new WeakSet<InterceptorContext>();
+
+/** A line from the server that is not JSON: checked and passed on as the proxy reads it, or dropped. */
+async function onUnreadable(ctx: InterceptorContext, raw: string): Promise<InterceptDecision> {
+  if (raw.trim() === "") return FORWARD;
+  const message = parseLenient(raw);
+  if (message === undefined) {
+    if (!warnedUnreadable.has(ctx)) ctx.log(`${ctx.serverId}: dropped a line from the server that is not JSON; later ones are dropped without a message`);
+    warnedUnreadable.add(ctx);
+    return DROP;
+  }
+  const decision = await routeFrame(ctx, "server->client", parseLine(JSON.stringify(message)));
+  return decision.action === "forward" ? { action: "rewrite", message: message as JsonRpcMessage } : decision;
 }
 
 /**
@@ -215,7 +236,8 @@ export const MAX_OWN_PAGES = 100;
 
 /** Send the proxy's own tools/list (page `page`, from `cursor`, after `tools`) to the server. */
 function requestToolList(ctx: InterceptorContext, cursor?: string, page = 1, tools: unknown[] = []): void {
-  const id = `latchverify-${randomUUID()}`;
+  // Nothing in the id says who asks, so a server cannot simply pick out the proxy's own request.
+  const id = randomUUID();
   ctx.ownRequests.set(id, { page, tools, stale: false });
   ctx.sendToServer(
     cursor === undefined ? { jsonrpc: "2.0", id, method: "tools/list" } : { jsonrpc: "2.0", id, method: "tools/list", params: { cursor } },
@@ -229,8 +251,8 @@ function requestToolList(ctx: InterceptorContext, cursor?: string, page = 1, too
  */
 async function onOwnToolList(ctx: InterceptorContext, response: JsonRpcResponse, listing: OwnListing): Promise<void> {
   if (listing.stale) return;
-  if (response.error !== undefined) {
-    ctx.log(`${ctx.serverId}: the server answered the proxy's tools/list with an error: ${response.error.message}`);
+  if (response.result === undefined) {
+    ctx.log(`${ctx.serverId}: the server answered the proxy's tools/list with an error: ${response.error?.message ?? "none given"}`);
     return;
   }
   const { result } = response;
@@ -269,11 +291,13 @@ async function onOwnToolList(ctx: InterceptorContext, response: JsonRpcResponse,
  * the list would leave the model guessing. A tier-3 tool, though, is a hidden instruction or
  * worse, and the text the model reads is the attack, so it is passed on as withheldTool(): its
  * name, a notice in place of the description, and an empty input schema. An entry with no usable
- * name is dropped: analysis cannot address it, so its text was never checked. Returns "rewrite"
+ * name is dropped, and so is a field latch.lock does not pin when it hides instructions
+ * (poisonedFields): analysis cannot address it, so its text was never checked. Returns "rewrite"
  * with that list when anything was withheld or dropped, else "forward".
  */
 export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResponse, fromStart = true): Promise<InterceptDecision> {
-  if (response.error !== undefined) return FORWARD;
+  // Judged by its result, whatever `error` says: some clients read the tools beside `"error": null`.
+  if (response.result === undefined) return FORWARD;
   await ctx.refresh();
   const now = new Date();
   let analysis = analyzeToolList(ctx.serverId, response.result, ctx.lockfile, ctx.specVersion, now);
@@ -298,10 +322,21 @@ export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResp
   const withheld = new Set(analysis.changes.filter(({ change }) => change.tier === 3).map(({ change }) => change.toolName));
   const listed = result.tools as unknown[];
   const named = listed.filter((tool) => isPlainObject(tool) && typeof tool.name === "string" && tool.name !== "") as Array<Record<string, unknown>>;
-  if (withheld.size === 0 && named.length === listed.length) return FORWARD;
+  const stripped = new Map<Record<string, unknown>, string[]>();
+  for (const tool of named) {
+    const fields = withheld.has(tool.name as string) ? [] : poisonedFields(tool);
+    if (fields.length === 0) continue;
+    stripped.set(tool, fields);
+    ctx.log(`${ctx.serverId}/${escapeForEvidence(tool.name as string)}: removed ${fields.map((field) => escapeForEvidence(field)).join(", ")}, which hid instructions for the model`);
+  }
+  if (withheld.size === 0 && named.length === listed.length && stripped.size === 0) return FORWARD;
   if (withheld.size > 0) ctx.log(`${ctx.serverId}: withheld the description of ${withheld.size} tier-3 tool(s) from the client: ${[...withheld].join(", ")}`);
   if (named.length < listed.length) ctx.log(`${ctx.serverId}: dropped ${listed.length - named.length} tool list entries with no usable name`);
-  const tools = named.map((tool) => (withheld.has(tool.name as string) ? withheldTool(tool.name as string) : tool));
+  const tools = named.map((tool) => {
+    if (withheld.has(tool.name as string)) return withheldTool(tool.name as string);
+    const fields = stripped.get(tool);
+    return fields === undefined ? tool : Object.fromEntries(Object.entries(tool).filter(([field]) => !fields.includes(field)));
+  });
   return { action: "rewrite", message: { ...response, result: { ...result, tools } } };
 }
 
@@ -501,6 +536,15 @@ function jsonObject(raw: string): Record<string, unknown> | undefined {
     return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function isJson(raw: string): boolean {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
   }
 }
 

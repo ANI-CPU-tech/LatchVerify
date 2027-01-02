@@ -70,6 +70,34 @@ export function parseLine(line: string): Frame {
 }
 
 /**
+ * Parse a line that is JSON but for the numbers Python and others write for it: NaN and the
+ * infinities, read as null (what JSON.stringify writes for them). Undefined when it is not even that.
+ */
+export function parseLenient(line: string): unknown {
+  let fixed = "";
+  let kept = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      // Skip the string: the words inside it are text.
+      for (i++; i < line.length && line[i] !== '"'; i++) if (line[i] === "\\") i++;
+    } else if (ch === "N" || ch === "I" || ch === "i" || ch === "n") {
+      const word = /^(?:nan|infinity|inf)(?![a-z0-9_])/i.exec(line.slice(i, i + 9))?.[0];
+      if (word === undefined) continue;
+      const start = line[i - 1] === "-" || line[i - 1] === "+" ? i - 1 : i;
+      fixed += `${line.slice(kept, start)}null`;
+      i += word.length - 1;
+      kept = i + 1;
+    }
+  }
+  try {
+    return JSON.parse(fixed + line.slice(kept));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One message as a newline-terminated line. Used only for messages the proxy rewrites or
  * synthesizes; everything else is forwarded as Frame.raw. JSON.stringify escapes control
  * characters inside strings, so the result never contains a line break before the final "\n".

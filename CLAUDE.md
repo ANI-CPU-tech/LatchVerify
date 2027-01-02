@@ -49,7 +49,8 @@ a regression test first.
 - **No MCP SDK.** The proxy parses raw line-delimited JSON-RPC with `readline` and
   spawns the server with `cross-spawn` (plain `child_process.spawn` on POSIX). A transparent proxy must forward
   fields it does not model, and SDKs normalize them away. Forward untouched frames
-  byte-for-byte (`Frame.raw`), and re-serialize only messages the proxy rewrites.
+  byte-for-byte (`Frame.raw`), and re-serialize only messages the proxy rewrites. Never forward a server
+  line `JSON.parse` refuses: Python clients read `NaN`, so it would reach them unchecked (`onUnreadable`).
 - **stdout is the protocol.** In proxy mode nothing but JSON-RPC may go to stdout.
   Logs go to stderr and `.latch/events.jsonl`.
 - **No `LATCH_*` variable reaches a guarded server** (`serverEnvironment` in
@@ -90,7 +91,9 @@ that blocks on every reword gets disabled by its users.
 - Proxy: `src/proxy/` (`transport.ts` framing, `interceptor.ts` the three
   interception points, `blocker.ts` verdict and error).
 - Analysis pipeline: `src/analyze/` (hash, capabilities, unicode, patterns,
-  differ, tiers, llm).
+  differ, tiers, llm; `rewording.ts` for reworded, translated and encoded instructions). `inputs` lists a
+  tool's free-text parameters: a new one is tier 2. `withSameSchema` keeps detector updates from
+  blocking a reword. Before adding a phrase or name, check it against real servers' tools.
 - State: `src/store/` (`lockfile.ts` for `latch.lock`; `pending.ts`, `rejected.ts` and
   `events.ts` for `.latch/`; `decisions.ts` for decisions shared by the CLI and the API: approve
   low-risk, un-reject, forget a server, each under the queue lock). The API reads the event log
