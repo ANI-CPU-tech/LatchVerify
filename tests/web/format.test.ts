@@ -208,6 +208,9 @@ describe("serverSummaries", () => {
     expect(approvedToolCount(lock)).toBe(Object.values(lock.servers).reduce((n, s) => n + s.tools.length, 0));
     expect(lastApproval(lock)).toMatchObject({ tool: expect.stringContaining("weather / ") });
     expect(lastApproval({ ...lock, servers: {} })).toBeNull();
+    // Pinned on a first run is not approved.
+    const unread = { ...lock, servers: { weather: { ...lock.servers.weather!, tools: lock.servers.weather!.tools.map((tool) => ({ ...tool, unread: true as const })) } } };
+    expect([approvedToolCount(unread), lastApproval(unread)]).toEqual([0, null]);
   });
 });
 
@@ -295,7 +298,7 @@ describe("clients on the dashboard", () => {
     expect(clientServerStatus(server({ linked: false }), "unasked", undefined)).toMatchObject({ label: "Not protected", tone: "neutral" });
     expect(clientServerStatus(server({ linked: false }), "connected", undefined)).toMatchObject({ label: "Not linked", tone: "warning" });
     const [weather] = serverSummaries(lock, [alerts], []);
-    expect(clientServerStatus(server(), "connected", weather)).toEqual({ ...weather!.status, detail: "1 change waits for review." });
+    expect(clientServerStatus(server(), "connected", weather)).toEqual({ ...weather!.status, detail: "1 text for you to read. Calls work." });
   });
 
   it("finds the servers latch.lock knows that no client here starts", () => {

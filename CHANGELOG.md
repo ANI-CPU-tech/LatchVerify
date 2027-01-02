@@ -22,11 +22,15 @@
 - `latch review` shows all of a tool's text, its parameters' included, and up to 4,000 characters instead of 600.
 
 ### Fixed
+- **The Audit Log is readable on a phone.** Its columns were squeezed until names broke every few letters and the text was cut off; each event is now a short block.
+- **Choosing a change on a narrow window shows it.** Its details were below the whole list; the list now scrolls in its own box above them.
+- The Overview headline is no longer squeezed on tablet widths, a lone MCP client fills the page's width, and the theme buttons are larger.
 - **Approved tools on Overview counts only tools a person approved.**
 - **Tools work with clients on MCP 2026-07-28, which has no handshake.** A client that called a tool without listing the tools first was blocked after 10 seconds.
 - **The proxy no longer runs out of memory when the client stops reading.** It stops reading the server meanwhile.
 - **No more 10-second wait after a LatchVerify process was killed.** Its lock is taken over at once.
 - **Many calls sent together are handled far faster**: 10,000 at once took about 15 seconds and now take about 1.
+- **Several servers starting at once on a new machine no longer report `latch.lock` as tampered with.** One process could delete the signing key another had just created.
 - **Unlinking a client keeps a comment next to an empty argument list** in its config.
 - **A message over 64 MB no longer ends the session.** It is dropped, and its request fails with an error.
 

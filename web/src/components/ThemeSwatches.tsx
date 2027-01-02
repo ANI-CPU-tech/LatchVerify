@@ -5,7 +5,7 @@ import { THEMES } from "../lib/themes";
 export function ThemeSwatches() {
   const { theme, setPreference } = useTheme();
   return (
-    <div role="group" aria-label="Theme" className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label="Theme" className="flex flex-wrap gap-0.5">
       {THEMES.map(({ id, label }) => (
         <button
           key={id}
@@ -14,7 +14,7 @@ export function ThemeSwatches() {
           aria-label={`${label} theme`}
           aria-pressed={theme === id}
           onClick={() => setPreference(id)}
-          className={`h-5 w-5 overflow-hidden rounded-full border transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-95 ${theme === id ? "ring-2 ring-ring ring-offset-1 ring-offset-sidebar" : ""}`}
+          className={`h-6 w-6 overflow-hidden rounded-full border transition-transform motion-safe:hover:scale-110 motion-safe:active:scale-95 ${theme === id ? "ring-2 ring-ring ring-offset-1 ring-offset-sidebar" : ""}`}
         >
           <span data-theme={id} className="flex h-full w-full flex-col">
             <span className="flex-1 bg-gradient-to-b from-art-sky to-art-horizon" />

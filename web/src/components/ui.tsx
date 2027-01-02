@@ -138,11 +138,11 @@ export function CopyButton({ text, what, className = "" }: { text: string; what:
 }
 
 /** Dark panel for commands, JSON and other raw text. With `copy`, a button copies that text. */
-export function Terminal({ children, label, copy }: { children: ReactNode; label?: string; copy?: string }) {
+export function Terminal({ children, label, copy, wrap = false }: { children: ReactNode; label?: string; copy?: string; wrap?: boolean }) {
   if (copy !== undefined) {
     return (
       <div className="relative">
-        <Terminal label={label}>
+        <Terminal label={label} wrap>
           {/* Room for the button on the first line. */}
           <span aria-hidden="true" className="float-right h-5 w-16" />
           {children}
@@ -155,7 +155,7 @@ export function Terminal({ children, label, copy }: { children: ReactNode; label
     <pre
       tabIndex={0}
       aria-label={label}
-      className="max-h-[28rem] overflow-auto rounded-md bg-terminal p-4 font-mono text-xs leading-relaxed text-terminal-foreground"
+      className={`max-h-[28rem] overflow-auto rounded-md bg-terminal p-4 font-mono text-xs leading-relaxed text-terminal-foreground ${wrap ? "max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere]" : ""}`}
     >
       {children}
     </pre>

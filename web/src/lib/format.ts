@@ -7,8 +7,8 @@ export type Tone = "neutral" | "success" | "warning" | "destructive" | "info";
 
 /** What each tier means and what the proxy does with it (src/analyze/tiers.ts). */
 export const TIER_INFO: Record<Tier, { label: string; action: string; tone: Tone }> = {
-  0: { label: "Text only", action: "calls work, text waits to be read", tone: "neutral" },
-  1: { label: "Narrowed", action: "auto-passed", tone: "success" },
+  0: { label: "Text only", action: "text to read", tone: "neutral" },
+  1: { label: "Narrowed", action: "narrowed, text to read", tone: "success" },
   2: { label: "Needs review", action: "blocked until reviewed", tone: "warning" },
   3: { label: "High risk", action: "hard-blocked", tone: "destructive" },
 };
@@ -73,6 +73,9 @@ export function visibleText(text: string): string {
 export const slowPollKey = (pollKey: number): number => Math.floor(pollKey / 10);
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A server's status while all that waits is text to read. */
+const TEXT_TO_READ = "Text to read";
 
 /** A change's tool, or what its entry for the server's own text is called. */
 export const changeName = (change: Pick<PendingChange, "toolName">): string => (change.toolName === SERVER_TEXT ? "The server's own instructions" : change.toolName);
@@ -370,7 +373,7 @@ export function serverSummaries(lock: LockFile | null, pending: PendingChange[],
       highest === 3
         ? { label: "High-risk change", tone: "destructive" }
         : highest !== null
-          ? { label: queued.every(isToRead) ? "Text to read" : "Review needed", tone: "warning" }
+          ? { label: queued.every(isToRead) ? TEXT_TO_READ : "Review needed", tone: "warning" }
           : entry?.trustOnFirstUse === true
             ? { label: "Linked, waiting for first run", tone: "neutral" }
             : entry
@@ -400,6 +403,7 @@ export function lastApproval(lock: LockFile): { at: string; by: string; tool: st
   let latest: { at: string; by: string; tool: string } | null = null;
   for (const server of Object.values(lock.servers)) {
     for (const tool of server.tools) {
+      if (tool.unread) continue;
       if (latest === null || Date.parse(tool.approvedAt) > Date.parse(latest.at)) {
         latest = { at: tool.approvedAt, by: tool.approvedBy, tool: `${tool.serverId} / ${tool.name}` };
       }
@@ -434,7 +438,7 @@ export function clientServerStatus(server: ClientServerState, answer: ClientRepo
   }
   if (server.pin === "absent") return { label: "Not in latch.lock", tone: "warning", detail: "Linked, but latch.lock does not list it: every call is blocked until it is pinned." };
   if (server.pin === "first_run") return { label: "Pinned on first run", tone: "neutral", detail: "Its tools are pinned the first time the client starts it. The model sees their descriptions once you approve them." };
-  if (summary !== undefined && summary.pending > 0) return { ...summary.status, detail: `${summary.pending} ${summary.pending === 1 ? "change waits" : "changes wait"} for review.` };
+  if (summary !== undefined && summary.pending > 0) return { ...summary.status, detail: summary.status.label === TEXT_TO_READ ? `${plural(summary.pending, "text")} for you to read. Calls work.` : `${summary.pending} ${summary.pending === 1 ? "change waits" : "changes wait"} for review.` };
   return { label: "Protected", tone: "success", detail: `${server.tools} ${server.tools === 1 ? "tool" : "tools"} pinned in latch.lock.` };
 }
 

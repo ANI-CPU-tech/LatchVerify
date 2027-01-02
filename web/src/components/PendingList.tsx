@@ -1,5 +1,5 @@
 import { onlyHidesText } from "@schema/index.js";
-import type { KeyboardEvent } from "react";
+import { type KeyboardEvent, useEffect, useRef } from "react";
 import type { ReviewItem } from "../lib/api";
 import { changeName, plural, relativeTime } from "../lib/format";
 import { navKeyTarget } from "../lib/nav";
@@ -18,6 +18,16 @@ interface Props {
  * they land on. That replaces the history entry, so stepping through is not a trail of Back steps.
  */
 export function PendingList({ items, selectedId }: Props) {
+  const list = useRef<HTMLUListElement>(null);
+  // Where the list scrolls on its own, keep the selected change in view; the page itself stays put.
+  useEffect(() => {
+    const box = list.current;
+    const item = box?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!box || !item || box.scrollHeight <= box.clientHeight) return;
+    const [outer, inner] = [box.getBoundingClientRect(), item.getBoundingClientRect()];
+    if (inner.top < outer.top) box.scrollTop += inner.top - outer.top - 8;
+    else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom + 8;
+  }, [selectedId]);
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const links = [...event.currentTarget.querySelectorAll<HTMLAnchorElement>("a[href]")];
@@ -33,7 +43,7 @@ export function PendingList({ items, selectedId }: Props) {
 
   return (
     <nav aria-label="Pending changes">
-      <ul className="space-y-2" onKeyDown={onKeyDown}>
+      <ul ref={list} className="space-y-2 max-lg:max-h-64 max-lg:overflow-y-auto max-lg:rounded-md max-lg:border max-lg:bg-card-glass max-lg:p-2" onKeyDown={onKeyDown}>
         {items.map(({ change }) => {
           const selected = change.id === selectedId;
           return (

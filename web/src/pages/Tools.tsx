@@ -4,8 +4,8 @@ import { ChevronRightIcon } from "../components/icons";
 import { Select } from "../components/Select";
 import { Badge, EmptyState, ErrorState, JsonView, LoadingState, PageHeader, Panel, inputClass } from "../components/ui";
 import { useData } from "../lib/data";
-import { capabilityChips, dateTime, isHighReach, relativeTime, toolMatches } from "../lib/format";
-import type { Query } from "../lib/router";
+import { capabilityChips, dateTime, isHighReach, plural, relativeTime, toolMatches } from "../lib/format";
+import { type Query, href } from "../lib/router";
 import { navigate } from "../lib/useRoute";
 
 /**
@@ -43,7 +43,7 @@ export function Tools({ server, query = {} }: { server: string | null; query?: Q
     <>
       <PageHeader
         title="Approved Tools"
-        description="Tool definitions pinned in latch.lock. The proxy forwards calls only to these exact definitions."
+        description="Tool definitions pinned in latch.lock. The proxy forwards calls only to these exact definitions, and the model reads only text you approved."
       />
 
       {lockfile.status === "loading" && <LoadingState label="Loading latch.lock..." />}
@@ -52,7 +52,7 @@ export function Tools({ server, query = {} }: { server: string | null; query?: Q
       {lock && (
         <Panel
           bodyClassName=""
-          title={`${tools.length} ${tools.length === 1 ? "tool" : "tools"}`}
+          title={`${plural(tools.length, "tool")}${tools.some((tool) => tool.unread) ? `, ${tools.filter((tool) => tool.unread).length} to read` : ""}`}
           action={
             <div className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor="tool-server">
@@ -102,7 +102,7 @@ export function Tools({ server, query = {} }: { server: string | null; query?: Q
                         <span className="block break-all font-mono text-sm font-semibold">{tool.name}</span>
                         <span className="block text-xs text-muted-foreground">{tool.serverId}</span>
                       </span>
-                      <span className="flex min-w-0 basis-64 flex-wrap gap-1">
+                      <span className="flex min-w-0 flex-wrap gap-1 max-sm:pl-8 sm:basis-64">
                         {chips.length === 0 ? (
                           <Badge>no capabilities</Badge>
                         ) : (
@@ -114,14 +114,28 @@ export function Tools({ server, query = {} }: { server: string | null; query?: Q
                         )}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {tool.approvedBy} ·{" "}
-                        <time dateTime={tool.approvedAt} title={dateTime(tool.approvedAt)}>
-                          {relativeTime(tool.approvedAt)}
-                        </time>
+                        {tool.unread ? (
+                          <Badge tone="info">Text to read</Badge>
+                        ) : (
+                          <>
+                            {tool.approvedBy} ·{" "}
+                            <time dateTime={tool.approvedAt} title={dateTime(tool.approvedAt)}>
+                              {relativeTime(tool.approvedAt)}
+                            </time>
+                          </>
+                        )}
                       </span>
                     </summary>
                     {open.has(`${tool.serverId}/${tool.name}`) && (
                     <div className="space-y-2 px-4 pb-4 motion-safe:animate-[ui-rise_0.25s_ease-out]">
+                      {tool.unread && (
+                        <p className="text-sm">
+                          Calls work, but the model does not see this tool's text yet.{" "}
+                          <a className="text-primary hover:underline" href={href({ page: "review", id: null })}>
+                            Read and approve it
+                          </a>
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         Composite hash <code className="break-all font-mono">{tool.hashes.composite}</code> · spec {tool.specVersion}
                       </p>
