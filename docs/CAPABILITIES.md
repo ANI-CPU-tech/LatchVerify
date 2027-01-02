@@ -100,7 +100,9 @@ requests in other words and in other languages (`rewording.ts`). Phrase matching
 wording of a hidden instruction. What a tool can do is judged from its schema, whatever its text says.
 
 `outputSchema`, `_meta` and vendor fields are not hashed, so a change there is not drift. One that
-hides instructions is left out of what the client sees.
+hides instructions is left out of what the client sees. The same goes for the server's `instructions`,
+its name, and its lists of prompts and resources. What a tool, prompt or resource returns is data the
+client asked for, and is not checked.
 
 - **`unicode.ts`** checks fixed codepoint ranges (`SUSPICIOUS_RANGES`): zero-width
   (U+200B–U+200D, U+2060–U+2064, U+FEFF), bidi controls (U+202A–U+202E,

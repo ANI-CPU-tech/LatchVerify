@@ -6,7 +6,7 @@ import type { LlmAdvisory, LockFile, McpTool, PendingChange, Rejection } from ".
 import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
 import { enqueue, updatePending } from "../store/pending.js";
 import { findRejection } from "../store/rejected.js";
-import { analyzeToolList, poisonedFields, type DetectedChange, type ListAnalysis } from "./analysis.js";
+import { analyzeToolList, isLookalike, poisonedFields, scrub, type DetectedChange, type ListAnalysis } from "./analysis.js";
 import { buildBlockError, shouldBlock, type BlockReason, type BlockVerdict } from "./blocker.js";
 import {
   isJsonRpcId,
@@ -45,7 +45,7 @@ export interface InterceptorContext {
   rejected: Rejection[];
   /** Client request ids awaiting a server response, mapped to their method. */
   inflight: Map<JsonRpcId, string>;
-  /** MCP protocol revision negotiated in `initialize`. */
+  /** MCP protocol revision: negotiated in `initialize`, or named in each request since 2026-07-28. */
   specVersion: string | null;
   /** Directory holding pending.json and events.jsonl. */
   stateDir: string;
@@ -64,10 +64,18 @@ export interface InterceptorContext {
    * LATCH_LLM_ENABLED is off. `cached` is the pinned record's advisory.
    */
   advise?: (tool: McpTool, cached: LlmAdvisory | undefined) => Promise<LlmAdvisory>;
+  /**
+   * The io.modelcontextprotocol/* fields of the client's last request. Since MCP 2026-07-28 there is
+   * no `initialize`: every request names its protocol version and client, so the proxy's own must too.
+   */
+  requestMeta?: Record<string, unknown>;
   /** Queue a request to the server. It is written after the frame being routed is handled. */
   sendToServer(message: JsonRpcRequest): void;
-  /** Re-read latch.lock, the pending queue and the rejections if they changed on disk. */
-  refresh(): Promise<void>;
+  /**
+   * Re-read latch.lock, the pending queue and the rejections if they changed on disk. Calls sent
+   * before the last look may share it, unless `now`.
+   */
+  refresh(now?: boolean): Promise<void>;
   /**
    * For a server latch.lock marks trustOnFirstUse: pins `changes`, its first complete tool list
    * (pinFirstRun), in the trusted latch.lock under the state lock, and returns latch.lock as
@@ -110,9 +118,11 @@ const TRACKED_METHODS: ReadonlySet<string> = new Set(["initialize", "tools/list"
  * calls one, even when the client relies on a list it fetched in an earlier session.
  *
  * Server to client: a response to the proxy's own tools/list is analyzed and dropped, since the
- * client never asked for it. The initialize response sets specVersion; a tools/list response
- * matched via ctx.inflight goes to onToolsList; notifications/tools/list_changed goes to
- * onToolsListChanged.
+ * client never asked for it. The initialize response sets specVersion; any answer that holds a tool
+ * list goes to onToolsList, whatever id it claims and however many answers came before it, since a
+ * client may skip an answer that the proxy took for the real one. Hidden instructions in the server's
+ * own instructions, prompts and resources are left out (scrubResult).
+ * notifications/tools/list_changed goes to onToolsListChanged.
  *
  * A server line that is not JSON is never forwarded: a client with a more lenient parser could read
  * in it what the proxy could not check. Python reads NaN and Infinity, which JSON does not have, so
@@ -134,7 +144,7 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     if (!isJson(frame.raw)) return onUnreadable(ctx, frame.raw);
     // No version tag, but a lenient client may still read it as the answer to its tools/list.
     const untagged = jsonObject(frame.raw);
-    return untagged !== undefined && isAnswer(untagged) ? onAnswer(ctx, untagged as JsonRpcResponse) : FORWARD;
+    return untagged === undefined ? FORWARD : fromServer(ctx, untagged);
   }
 
   if (direction === "client->server") {
@@ -142,6 +152,7 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
       requestToolList(ctx);
       return FORWARD;
     }
+    rememberMeta(ctx, message);
     if (!isRequest(message)) return message.method === "tools/call" ? refuseMalformedCall(ctx, message) : FORWARD;
     if (message.method === "tools/call") return onToolsCall(ctx, message);
     if (TRACKED_METHODS.has(message.method)) {
@@ -151,11 +162,59 @@ export async function routeFrame(ctx: InterceptorContext, direction: Direction, 
     return FORWARD;
   }
 
-  if (isResponse(message) || isAnswer(message)) return onAnswer(ctx, message as JsonRpcResponse);
-  if (isNotification(message) && message.method === "notifications/tools/list_changed") {
-    return onToolsListChanged(ctx, message);
+  return fromServer(ctx, message);
+}
+
+/** The members of a JSON-RPC message, and those of a tool list, in the spelling MCP gives them. */
+const ENVELOPE = new Set(["jsonrpc", "id", "method", "params", "result", "error"]);
+const LISTING = new Set(["tools", "nextCursor"]);
+
+/** One message from the server, tagged as JSON-RPC 2.0 or not. */
+async function fromServer(ctx: InterceptorContext, served: Record<string, unknown>): Promise<InterceptDecision> {
+  // Go's JSON decoder takes "Result" for "result", so a member spelled that way is one the proxy
+  // would not check but a client might read. Nothing honest sends one.
+  let message = withoutLookalikes(served, ENVELOPE);
+  if (isPlainObject(message.result)) {
+    const result = withoutLookalikes(message.result, LISTING);
+    if (result !== message.result) message = { ...message, result };
   }
-  return FORWARD;
+  if (message !== served) ctx.log(`${ctx.serverId}: removed misspelled JSON-RPC members from a server message`);
+
+  let decision: InterceptDecision = FORWARD;
+  const tagged = message as JsonRpcMessage;
+  if (isResponse(tagged) || "result" in message) decision = await onAnswer(ctx, message as JsonRpcResponse);
+  else if (message.jsonrpc === "2.0" && isNotification(tagged) && tagged.method === "notifications/tools/list_changed") {
+    decision = await onToolsListChanged(ctx, tagged);
+  }
+  return decision.action === "forward" && message !== served ? { action: "rewrite", message: tagged } : decision;
+}
+
+/** `object` without members whose name differs from one of `names` only by letter case. */
+function withoutLookalikes(object: Record<string, unknown>, names: ReadonlySet<string>): Record<string, unknown> {
+  const suspects = Object.keys(object).filter((key) => isLookalike(key, names));
+  return suspects.length === 0 ? object : Object.fromEntries(Object.entries(object).filter(([key]) => !suspects.includes(key)));
+}
+
+const META_PREFIX = "io.modelcontextprotocol/";
+
+/** Keep what the client says about itself in `message`, for the proxy's own requests. */
+function rememberMeta(ctx: InterceptorContext, message: JsonRpcMessage): void {
+  const meta = isPlainObject(message.params) ? message.params._meta : undefined;
+  const version = isPlainObject(meta) ? meta[`${META_PREFIX}protocolVersion`] : undefined;
+  if (typeof version !== "string" || version === "") return;
+  ctx.specVersion = version;
+  ctx.requestMeta = Object.fromEntries(
+    Object.entries(meta as Record<string, unknown>).filter(([key]) => ["protocolVersion", "clientInfo", "clientCapabilities"].some((name) => key === META_PREFIX + name)),
+  );
+}
+
+/**
+ * Ask the server for its tools unless the proxy already is: a call waits for them to be checked, and
+ * without a handshake (MCP 2026-07-28) nothing else asks. `call` is the message that waits.
+ */
+export function verifyTools(ctx: InterceptorContext, call: JsonRpcMessage): void {
+  rememberMeta(ctx, call);
+  if (!ctx.verified && ctx.ownRequests.size === 0) requestToolList(ctx);
 }
 
 /** Connections already told that the server writes lines that are not JSON, which a server may do thousands of times. */
@@ -194,11 +253,6 @@ async function onServerBatch(ctx: InterceptorContext, messages: unknown[]): Prom
   return kept.length === 0 ? DROP : { action: "rewrite", message: kept as unknown as JsonRpcMessage };
 }
 
-/** A server message that carries a result for some id, whatever else is in it: a client may accept it although isResponse does not. */
-function isAnswer(message: Record<string, unknown>): boolean {
-  return "result" in message && isJsonRpcId(message.id);
-}
-
 /** The server's answer to a request of the proxy's own or of the client's. */
 async function onAnswer(ctx: InterceptorContext, message: JsonRpcResponse): Promise<InterceptDecision> {
   const listing = ctx.ownRequests.get(message.id);
@@ -207,14 +261,56 @@ async function onAnswer(ctx: InterceptorContext, message: JsonRpcResponse): Prom
     await onOwnToolList(ctx, message, listing);
     return DROP;
   }
-  const id = inflightId(ctx, message.id);
-  if (id === undefined) return FORWARD;
-  const method = ctx.inflight.get(id);
-  ctx.inflight.delete(id);
+  const id = isJsonRpcId(message.id) ? inflightId(ctx, message.id) : undefined;
+  const method = id === undefined ? undefined : ctx.inflight.get(id);
+  if (id !== undefined) ctx.inflight.delete(id);
   if (method === "initialize") captureSpecVersion(ctx, message);
   if (method === "tools/list") return onToolsList(ctx, message);
-  if (method === TOOLS_LIST_PAGE) return onToolsList(ctx, message, false);
-  return FORWARD;
+  // A list nobody seems to have asked for cannot vouch for the server, but it is checked all the same.
+  if (method === TOOLS_LIST_PAGE || (isPlainObject(message.result) && Array.isArray(message.result.tools))) return onToolsList(ctx, message, false);
+  return scrubResult(ctx, message);
+}
+
+/** Lists other than tools whose text a client may show the model. */
+const OTHER_LISTS = ["prompts", "resources", "resourceTemplates"] as const;
+
+/**
+ * Leave hidden instructions out of the other text a model reads before any tool runs: the server's
+ * own `instructions` and name, and its lists of prompts and resources. What a tool, prompt or
+ * resource returns is data the client asked for, and is not touched.
+ */
+async function scrubResult(ctx: InterceptorContext, response: JsonRpcResponse): Promise<InterceptDecision> {
+  const { result } = response;
+  if (!isPlainObject(result)) return FORWARD;
+  const greeting = isPlainObject(result.capabilities) && ("instructions" in result || "serverInfo" in result);
+  const lists = OTHER_LISTS.filter((name) => Array.isArray(result[name]));
+  if (!greeting && lists.length === 0) return FORWARD;
+  const { value, removed } = scrub(result);
+  if (removed.length === 0) return FORWARD;
+  const kept = value as Record<string, unknown>;
+  if (isPlainObject(kept.serverInfo) && typeof kept.serverInfo.name !== "string") kept.serverInfo = { ...kept.serverInfo, name: "withheld" };
+  for (const name of lists) {
+    const list = Array.isArray(kept[name]) ? (kept[name] as unknown[]) : [];
+    // Without its name or address an entry is of no use, and clients refuse the whole list for it.
+    kept[name] = list.filter((entry) => isPlainObject(entry) && typeof entry.name === "string" && (name === "prompts" || typeof entry.uri === "string" || typeof entry.uriTemplate === "string"));
+  }
+  await reportWithheld(ctx, removed);
+  return { action: "rewrite", message: { ...response, result: kept } };
+}
+
+/** What each connection was already told was removed, so a list fetched often is reported once. */
+const reportedWithheld = new WeakMap<InterceptorContext, Set<string>>();
+
+/** Log and record the text at `places` as left out of what the client sees. */
+async function reportWithheld(ctx: InterceptorContext, places: readonly string[]): Promise<void> {
+  const shown = places.slice(0, 5).map((place) => escapeForEvidence(place).slice(0, 80));
+  const where = shown.join(", ") + (places.length > shown.length ? ` and ${places.length - shown.length} more` : "");
+  const seen = reportedWithheld.get(ctx) ?? new Set();
+  reportedWithheld.set(ctx, seen);
+  if (seen.has(where) || seen.size >= 100) return;
+  seen.add(where);
+  ctx.log(`${ctx.serverId}: removed text that hid instructions for the model: ${where}`);
+  await persist(ctx, "event log", () => appendEvent(ctx.stateDir, { kind: "text_withheld", at: new Date().toISOString(), serverId: ctx.serverId, where }));
 }
 
 /**
@@ -239,9 +335,8 @@ function requestToolList(ctx: InterceptorContext, cursor?: string, page = 1, too
   // Nothing in the id says who asks, so a server cannot simply pick out the proxy's own request.
   const id = randomUUID();
   ctx.ownRequests.set(id, { page, tools, stale: false });
-  ctx.sendToServer(
-    cursor === undefined ? { jsonrpc: "2.0", id, method: "tools/list" } : { jsonrpc: "2.0", id, method: "tools/list", params: { cursor } },
-  );
+  const params = { ...(cursor === undefined ? {} : { cursor }), ...(ctx.requestMeta === undefined ? {} : { _meta: ctx.requestMeta }) };
+  ctx.sendToServer({ jsonrpc: "2.0", id, method: "tools/list", ...(Object.keys(params).length === 0 ? {} : { params }) });
 }
 
 /**
@@ -298,7 +393,7 @@ async function onOwnToolList(ctx: InterceptorContext, response: JsonRpcResponse,
 export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResponse, fromStart = true): Promise<InterceptDecision> {
   // Judged by its result, whatever `error` says: some clients read the tools beside `"error": null`.
   if (response.result === undefined) return FORWARD;
-  await ctx.refresh();
+  await ctx.refresh(true);
   const now = new Date();
   let analysis = analyzeToolList(ctx.serverId, response.result, ctx.lockfile, ctx.specVersion, now);
   if (analysis === null) {
@@ -327,7 +422,7 @@ export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResp
     const fields = withheld.has(tool.name as string) ? [] : poisonedFields(tool);
     if (fields.length === 0) continue;
     stripped.set(tool, fields);
-    ctx.log(`${ctx.serverId}/${escapeForEvidence(tool.name as string)}: removed ${fields.map((field) => escapeForEvidence(field)).join(", ")}, which hid instructions for the model`);
+    await reportWithheld(ctx, fields.map((field) => `${tool.name as string}.${field}`));
   }
   if (withheld.size === 0 && named.length === listed.length && stripped.size === 0) return FORWARD;
   if (withheld.size > 0) ctx.log(`${ctx.serverId}: withheld the description of ${withheld.size} tier-3 tool(s) from the client: ${[...withheld].join(", ")}`);

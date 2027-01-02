@@ -15,6 +15,8 @@ export type LatchEvent =
   | { kind: "rejected"; at: string; serverId: string; toolName: string; changeId: string }
   /** A reviewer took back the rejection of `changeId`; the definition is queued again when next seen. */
   | { kind: "unrejected"; at: string; serverId: string; toolName: string; changeId: string; by: string }
+  /** The proxy left text that hid instructions out of what the client sees: "instructions", "prompts[2].description". */
+  | { kind: "text_withheld"; at: string; serverId: string; where: string }
   /** The proxy of `serverId` found `path` changed outside LatchVerify and kept the last version it trusted. */
   | { kind: "lock_tampered"; at: string; serverId: string; path: string }
   /** The proxy of `serverId` found `path` with no integrity record: new here, or its record was removed. */
@@ -46,6 +48,7 @@ export const LatchEventSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("rejected"), at, serverId: z.string(), toolName: z.string(), changeId: z.string() }),
   z.object({ kind: z.literal("unrejected"), at, serverId: z.string(), toolName: z.string(), changeId: z.string(), by: z.string() }),
+  z.object({ kind: z.literal("text_withheld"), at, serverId: z.string(), where: z.string() }),
   z.object({ kind: z.literal("lock_tampered"), at, serverId: z.string(), path: z.string() }),
   z.object({ kind: z.literal("lock_unrecorded"), at, serverId: z.string(), path: z.string() }),
 ]);

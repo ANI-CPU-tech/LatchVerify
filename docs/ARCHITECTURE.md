@@ -268,7 +268,7 @@ into typed objects and re-serialize them. For a proxy that causes three problems
 One exception keeps the client from reading what the proxy could not: a server line that is not JSON
 is dropped, and one that is JSON but for `NaN` or `Infinity` is passed on with `null` for them.
 
-So `proxy/transport.ts` reads stdin and the child's stdout with `readline`, one
+So `proxy/transport.ts` reads stdin and the child's stdout with its own `readFrames`, one
 JSON-RPC message per line, and keeps the original line (`Frame.raw`). Untouched
 frames are written back byte-for-byte. Only messages the proxy rewrites or creates
 (block errors, its own `tools/list` re-fetch, a tool list with tier-3 tools withheld) are

@@ -646,6 +646,19 @@ describe.skipIf(onWindows)("writeClientConfig", () => {
 
   const filesBeside = async (path: string) => (await readdir(dirname(path))).sort();
 
+  it("keeps a comment next to an empty argument list when a server is linked and unlinked", async () => {
+    home = await fakeHome();
+    const path = join(home, ".cursor", "mcp.json");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, '{\n  "mcpServers": {\n    "a": {\n      "args": [],\n      // the work copy\n      "command": "uvx"\n    }\n  }\n}\n');
+    for (const change of [(entry: ClientServerEntry) => wrapWithProxy("a", entry), unwrapProxy]) {
+      const config = (await detectClients()).configs[0]!;
+      await writeClientConfig({ ...config, servers: { a: change(config.servers.a!)! } });
+      expect(await readFile(path, "utf8")).toContain("// the work copy");
+    }
+    expect((await detectClients()).configs[0]!.servers.a).toMatchObject({ command: "uvx" });
+  });
+
   it("wraps the servers, keeps unknown keys and makes no copy of the file, which holds the user's keys", async () => {
     const config = await detected({ mcpServers: { weather }, other: 1 });
     await writeClientConfig(wrapAll(config));

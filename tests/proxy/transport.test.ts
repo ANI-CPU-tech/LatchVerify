@@ -9,6 +9,7 @@ import {
   isNotification,
   isRequest,
   isResponse,
+  idFromEdges,
   parseLine,
   readFrames,
   serialize,
@@ -314,46 +315,61 @@ describe("readFrames", () => {
     expect(frames.map((f) => f.raw)).toEqual(['{"jsonrpc":"2.0","method":"a"}', '{"jsonrpc":"2.0","method":"b"}']);
   });
 
-  it("stops at a line longer than maxLineBytes, delivering the lines of earlier chunks", async () => {
+  it("drops a line longer than maxLineBytes, reports its ends, and reads on", async () => {
     const input = new PassThrough();
     const raws: string[] = [];
-    let overflows = 0;
-    readFrames(input, (frame) => raws.push(frame.raw), { maxLineBytes: 8, onOverflow: () => overflows++ });
+    const dropped: Array<[string, string]> = [];
+    readFrames(input, (frame) => raws.push(frame.raw), { maxLineBytes: 8, onOversized: (head, tail) => dropped.push([head, tail]) });
     input.write("12345678\n");
-    await tick();
     input.write("abc");
     input.write("defgh");
-    input.write("ijk\nlater\n");
+    input.write("ijk\nlater\nfar too long\r\nok\n");
+    input.write(`${"h".repeat(5000)}${"t".repeat(5000)}`);
+    input.end();
     await tick();
-    expect(raws).toEqual(["12345678"]);
-    expect(overflows).toBe(1);
-  });
-
-  it("catches an oversized line that starts and ends inside one chunk", async () => {
-    const input = new PassThrough();
-    const raws: string[] = [];
-    let overflows = 0;
-    readFrames(input, (frame) => raws.push(frame.raw), { maxLineBytes: 4, onOverflow: () => overflows++ });
-    input.write("ok\nfar too long\nok\n");
-    await tick();
-    expect(raws).toEqual([]);
-    expect(overflows).toBe(1);
+    expect(raws).toEqual(["12345678", "later", "ok"]);
+    expect(dropped).toEqual([
+      ["abcdefghijk", "abcdefghijk"],
+      ["far too long", "far too long"],
+      ["h".repeat(4096), "t".repeat(4096)],
+    ]);
   });
 
   it("counts a long line across chunks in bytes, and resets at each terminator", async () => {
     const input = new PassThrough();
     const raws: string[] = [];
-    let overflows = 0;
-    readFrames(input, (frame) => raws.push(frame.raw), { maxLineBytes: 6, onOverflow: () => overflows++ });
+    let dropped = 0;
+    readFrames(input, (frame) => raws.push(frame.raw), { maxLineBytes: 6, onOversized: () => dropped++ });
     input.write("abc");
     input.write("def\r\n");
     input.write("\u00e9\u00e9\u00e9\n");
     await tick();
     expect(raws).toEqual(["abcdef", "\u00e9\u00e9\u00e9"]);
-    expect(overflows).toBe(0);
-    input.write("\u00e9\u00e9\u00e9\u00e9");
+    expect(dropped).toBe(0);
+    input.write("\u00e9\u00e9\u00e9\u00e9\n");
     await tick();
-    expect(overflows).toBe(1);
+    expect(dropped).toBe(1);
+  });
+
+  it("splits at line feeds and carriage returns only, however the input is cut", async () => {
+    const text = 'a\rb\r\nc\n\n\r\r\nd\u2028e\u2029f\u0085g\n"é😀"\r\nlast';
+    const expected = ["a", "b", "c", "", "", "", "d\u2028e\u2029f\u0085g", '"é😀"', "last"];
+    const bytes = Buffer.from(text);
+    for (let size = 1; size <= bytes.length; size++) {
+      const chunks: Buffer[] = [];
+      for (let i = 0; i < bytes.length; i += size) chunks.push(bytes.subarray(i, i + size));
+      expect((await framesOf(chunks)).map((frame) => frame.raw), `chunks of ${size}`).toEqual(expected);
+    }
+  });
+
+  it("finds the id of a dropped message only where it is certain", () => {
+    expect(idFromEdges('{"jsonrpc":"2.0","id":7,"result":{"id":9', "")).toBe(7);
+    expect(idFromEdges('{"id": "a\\"b", "x', "")).toBe('a"b');
+    expect(idFromEdges('{"method":"tools/call","jsonrpc":"2.0","id":3,"params"', "")).toBe(3);
+    expect(idFromEdges('{"result":{"id":9', '"}]},"jsonrpc":"2.0","id":12}')).toBe(12);
+    expect(idFromEdges('{"result":{"id":9', '"}]},"id":12,"jsonrpc":"2.0"}\n')).toBe(12);
+    expect(idFromEdges('{"result":{"id":9', '"text":"\\"id\\":5}"}]}}')).toBeUndefined();
+    expect(idFromEdges('{"jsonrpc":"2.0","method":"n","params":{"id":1', '"x"}}')).toBeUndefined();
   });
 
   it("destroys the input on overflow by default", async () => {

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { replaceFile } from "../store/replace.js";
 import { SUPPORTED_CLIENTS, type ClientId } from "./client-ids.js";
-import { parseJsonc, setJsonc } from "./jsonc.js";
+import { parseJsonc, sameComments, setJsonc } from "./jsonc.js";
 import { appDataDir, platformPath } from "./paths.js";
 
 export { SUPPORTED_CLIENTS, type ClientId };
@@ -683,7 +683,12 @@ export async function writeClientConfig(config: {
     }
   }
   let text = before;
-  for (const [path, value] of planned) text = setJsonc(text, path, value);
+  for (const [path, value] of planned) {
+    const edited = setJsonc(text, path, value);
+    // Removing a member takes a comment next to it along. An empty list says the same as no list.
+    const keepsComments = value !== undefined || path.at(-1) !== "args" || sameComments(text, edited);
+    text = keepsComments ? edited : setJsonc(text, path, []);
+  }
   if (current !== undefined && text === current.text) return;
 
   const mode = current === undefined ? 0o600 : current.mode;

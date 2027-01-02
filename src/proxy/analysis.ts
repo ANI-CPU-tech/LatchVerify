@@ -245,15 +245,59 @@ const PINNED_FIELDS: ReadonlySet<string> = new Set(["name", "title", "descriptio
  * The fields of a tool that latch.lock does not pin (outputSchema, _meta, vendor extensions) and that
  * hide instructions or invisible text. The proxy leaves them out of what the client sees: no review
  * could approve them, and the tool works without them. Too deep to check counts as hiding something.
+ * So does a field that differs from a pinned one only by letter case, which Go's decoder would read.
  */
 export function poisonedFields(tool: Record<string, unknown>): string[] {
-  const hides = (node: unknown, depth: number): boolean => {
-    if (depth > MAX_CANONICAL_DEPTH) return true;
-    if (typeof node === "string") return valueFindings(node, "").some(({ severity }) => severity === "critical");
-    if (Array.isArray(node)) return node.some((item) => hides(item, depth + 1));
-    return isPlainObject(node) && Object.entries(node).some(([key, child]) => hides(key, depth + 1) || hides(child, depth + 1));
+  return Object.keys(tool).filter(
+    (field) => !PINNED_FIELDS.has(field) && (isLookalike(field, PINNED_FIELDS) || hidesInstructions(field) || scrub(tool[field]).removed.length > 0),
+  );
+}
+
+/** True when `key` is not one of `names` but would match one in a decoder that ignores letter case, as Go's does. */
+export function isLookalike(key: string, names: ReadonlySet<string>): boolean {
+  if (names.has(key)) return false;
+  const folded = foldCase(key);
+  for (const name of names) if (foldCase(name) === folded) return true;
+  return false;
+}
+
+/** Lower then upper case, so that the long s and the Kelvin sign fold to S and K as well. */
+const foldCase = (text: string): string => text.toLowerCase().toUpperCase();
+
+function hidesInstructions(text: string): boolean {
+  // One plain word holds no instruction; most strings in a listing are one.
+  if (/^[\x21-\x7e]{0,23}$/.test(text)) return false;
+  return valueFindings(text, "").some(({ severity }) => severity === "critical");
+}
+
+/**
+ * `node` without the strings and members that hide instructions or invisible text, and where each
+ * was ("prompts[2].description"). `node` itself when there are none. Values nested too deep to check
+ * are removed as well.
+ */
+export function scrub(node: unknown): { value: unknown; removed: string[] } {
+  const removed: string[] = [];
+  const GONE = Symbol("removed");
+  const visit = (value: unknown, path: string, depth: number): unknown => {
+    if (depth > MAX_CANONICAL_DEPTH || (typeof value === "string" && hidesInstructions(value))) {
+      removed.push(path);
+      return GONE;
+    }
+    if (Array.isArray(value)) {
+      const items = value.map((item, i) => visit(item, `${path}[${i}]`, depth + 1));
+      return items.every((item, i) => item === value[i]) ? value : items.filter((item) => item !== GONE);
+    }
+    if (!isPlainObject(value)) return value;
+    const entries = Object.entries(value).map(([key, child]): [string, unknown] => {
+      const at = path === "" ? key : `${path}.${key}`;
+      if (!hidesInstructions(key)) return [key, visit(child, at, depth + 1)];
+      removed.push(path === "" ? "a member name" : `a member name in ${path}`);
+      return [key, GONE];
+    });
+    return entries.every(([key, child]) => child === value[key]) ? value : Object.fromEntries(entries.filter(([, child]) => child !== GONE));
   };
-  return Object.keys(tool).filter((field) => !PINNED_FIELDS.has(field) && (hides(field, 0) || hides(tool[field], 0)));
+  const value = visit(node, "", 0);
+  return { value: value === GONE ? undefined : value, removed };
 }
 
 /** The tool's name when it has a non-empty string one, else null. */

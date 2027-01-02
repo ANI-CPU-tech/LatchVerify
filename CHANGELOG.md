@@ -1,13 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2027-01-02
 
 ### Security
+- **A server could answer twice to get a poisoned tool list past the proxy, with any client.** The proxy took the first answer to a request for the real one, so after an unusable answer, which clients skip, the next one went unchecked. Any message holding a tool list is now checked, whatever its id and however many came before it.
+- **Hidden instructions in a server's own instructions, prompts and resource lists are removed.** They reach the model before any tool runs, and were not checked. What was removed is in the Audit Log.
+- **Members spelled in another letter case are removed**, such as `Result` or `Description`, which clients written in Go read as the real ones.
+- **If a check fails inside the proxy, the server's message is no longer passed on.**
 - **A server could get a poisoned tool list past the proxy to Python clients, and have the tool called.** The proxy did not check a tool list sent beside `"error": null`, nor a line holding `NaN` or `Infinity`, which the Python MCP client reads and JavaScript does not. Every answer with a result is now checked. `NaN` and the infinities are passed on as `null`, and a server line that is not JSON is dropped.
 - **Any new free-text parameter on an approved tool needs review, whatever it is called.** So does a fixed list of values that becomes free text, and a schema that starts accepting parameters it does not name. Before, a parameter was judged by its name alone. Tools pinned before this version get this check once they are next approved, because their records do not list their inputs.
 - **More parameters count as running programs or holding secrets**: `bash`, `powershell`, `program`, `code`, `private_key`, `passphrase` and others, and any parameter described as something the tool will run.
-- **Hidden instructions in other words, other languages or encoded text are hard-blocked**: requests to hide a step from the user, drop earlier instructions, or hand over keys or the conversation, also in base64, HTML entities or spelled-out letters. This cannot catch every wording.
+- **Hidden instructions in other words, other languages or encoded text are hard-blocked**: requests to hide a step from the user, drop earlier instructions, or hand over keys or the conversation, also in base64, hex, URL or HTML escapes, ROT13, reversed or spelled-out text. This cannot catch every wording.
 - **Instructions hidden in `outputSchema`, `_meta` or vendor fields no longer reach the client.** The proxy leaves such a field out. Annotations are checked too.
+
+### Fixed
+- **Tools work with clients on MCP 2026-07-28, which has no handshake.** A client that called a tool without listing the tools first was blocked after 10 seconds.
+- **The proxy no longer runs out of memory when the client stops reading.** It stops reading the server meanwhile.
+- **No more 10-second wait after a LatchVerify process was killed.** Its lock is taken over at once.
+- **Many calls sent together are handled far faster**: 10,000 at once took about 15 seconds and now take about 1.
+- **Unlinking a client keeps a comment next to an empty argument list** in its config.
+- **A message over 64 MB no longer ends the session.** It is dropped, and its request fails with an error.
 
 ## 0.4.0 - 2027-01-01
 

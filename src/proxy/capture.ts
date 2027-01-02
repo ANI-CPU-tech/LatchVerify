@@ -106,7 +106,7 @@ export async function captureTools(command: string, args: readonly string[], opt
           : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } },
       );
     }
-  }, { onOverflow: () => fail(new CaptureError(`${command} wrote a line longer than ${MAX_LINE_BYTES} bytes`)) });
+  }, { onOversized: () => fail(new CaptureError(`${command} wrote a line longer than ${MAX_LINE_BYTES} bytes`)) });
 
   let nextId = 1;
   const request = (method: string, params?: Record<string, unknown>) =>

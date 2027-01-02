@@ -72,7 +72,7 @@ export const CapabilitySetSchema = z.object({
   /** Names of tools on *other* servers referenced from this tool's text. */
   crossServerRefs: z.array(z.string()),
   declared: DeclaredAnnotationsSchema,
-  /** Absent in records pinned before 0.4.1, whose inputs are first compared after their next approval. */
+  /** Absent in records pinned before 0.5.0, whose inputs are first compared after their next approval. */
   inputs: InputsCapabilitySchema.optional(),
 });
 export type CapabilitySet = z.infer<typeof CapabilitySetSchema>;

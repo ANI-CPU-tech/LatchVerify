@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WITHHELD_DESCRIPTION, startProxy, type ProxyOptions } from "../../src/proxy/index.js";
@@ -148,13 +148,21 @@ describe("startProxy", () => {
     }
   });
 
-  it("stops a server that writes a line longer than maxLineBytes", async () => {
-    const flood = `process.stdout.write('{"jsonrpc":"2.0","method":"x","pad":"' + "a".repeat(4096)); setInterval(() => {}, 1000);`;
-    const { code } = await run({ args: ["-e", flood] }, [(out) => waitFor(() => stderr.join("").includes("longer than"))], {
-      maxLineBytes: 1024,
-    });
-    expect(code).toBe(128 + 15);
-    expect(stderr.join("")).toContain("[latch] warning: the server wrote a line longer than 1024 bytes; stopping it");
+  it("answers for a response or request longer than maxLineBytes, and goes on", async () => {
+    const big = `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const m = JSON.parse(line);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { pad: "a".repeat(m.params?.n ?? 0) } }) + "\\n");
+    });`;
+    const { messages, code } = await run(
+      { args: ["-e", big] },
+      [request(1, "x/get", { n: 5000 }), request(2, "x/put", { pad: "b".repeat(5000) }), request(3, "x/get", { n: 1 }), (out) => waitFor(() => out().includes('"id":3'))],
+      { maxLineBytes: 1024 },
+    );
+    expect(code).toBe(0);
+    expect(messages.find((m) => m.id === 1)).toMatchObject({ error: { code: -32603, message: expect.stringContaining("this response") } });
+    expect(messages.find((m) => m.id === 2)).toMatchObject({ error: { code: -32603, message: expect.stringContaining("this request") } });
+    expect(messages.find((m) => m.id === 3)).toMatchObject({ result: { pad: "a" } });
+    expect(stderr.join("")).toContain("dropped a line from the server that was longer than 1024 bytes");
   });
 
   it("sends SIGTERM to a server that keeps running after its input closed", async () => {
@@ -221,8 +229,9 @@ describe("startProxy", () => {
   });
 
   it("holds calls made before any tool list, then blocks them as unverified on timeout, in order", async () => {
+    const silent = { args: ["-e", echoServer(benignTools).replace("if (m.id === undefined)", 'if (m.id === undefined || m.method === "tools/list")')] };
     const { messages } = await run(
-      echo,
+      silent,
       [
         request(1, "tools/call", { name: "get_alerts", arguments: {} }),
         request(2, "ping"),
@@ -239,6 +248,34 @@ describe("startProxy", () => {
     const calls = replies.filter((m) => m.id !== 2);
     expect(calls.map((m) => m.id)).toEqual([1, 3]);
     for (const call of calls) expect(call).toMatchObject({ error: { code: -32001, data: { reason: { kind: "unverified" } } } });
+  });
+
+  it("lists the tools itself for a client that calls one with no handshake and no list", async () => {
+    const { messages } = await run(echo, [alerts(1), (out) => waitFor(() => out().includes('"id":1'))]);
+    expect(messages.find((m) => m.id === 1)).toMatchObject({ result: { raw: expect.stringContaining("get_alerts") } });
+  });
+
+  it("stops reading a server whose client reads nothing, and does not wait for that client forever", async () => {
+    const total = 64;
+    const flood = `let n = 0;
+const go = () => { while (n < ${total}) { n++; if (!process.stdout.write('{"jsonrpc":"2.0","method":"x","pad":"' + "a".repeat(1 << 20) + '"}\\n')) return process.stdout.once("drain", go); } };
+go();
+process.stdin.resume().on("end", () => { process.stderr.write("sent " + n + " MB\\n"); process.exit(0); });`;
+    const input = new PassThrough();
+    const done = startProxy({
+      serverId: "weather",
+      command: process.execPath,
+      args: ["-e", flood],
+      lockfilePath: join(stateDir, "latch.lock"),
+      stateDir,
+      input,
+      output: new Writable({ write() {} }),
+      exitGraceMs: 200,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    input.end();
+    expect(await done).toBe(0);
+    expect(stderr.join("")).toContain("the client stopped reading");
   });
 
   it("passes the client's answer to a server request while a call is held", async () => {

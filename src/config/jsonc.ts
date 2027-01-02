@@ -1,4 +1,4 @@
-import { applyEdits, modify, parseTree, printParseErrorCode, type Node, type ParseError } from "jsonc-parser";
+import { applyEdits, createScanner, modify, parseTree, printParseErrorCode, type Node, type ParseError } from "jsonc-parser";
 
 /**
  * JSON with comments and trailing commas, as VS Code, Zed and other clients write their configs.
@@ -34,6 +34,19 @@ export function setJsonc(text: string, path: readonly string[], value: unknown):
   const indent = text.match(/\n([ \t]+)\S/)?.[1] ?? "  ";
   const formattingOptions = indent.startsWith("\t") ? { insertSpaces: false, tabSize: 1, eol } : { insertSpaces: true, tabSize: indent.length, eol };
   return applyEdits(text, modify(text, [...path], value, { formattingOptions }));
+}
+
+/** True when both texts hold the same comments, in any order. */
+export function sameComments(a: string, b: string): boolean {
+  return JSON.stringify(comments(a)) === JSON.stringify(comments(b));
+}
+
+function comments(text: string): string[] {
+  const scanner = createScanner(text, false);
+  const found: string[] = [];
+  // 17 ends the text; 12 and 13 are line and block comments (jsonc-parser's SyntaxKind, a const enum).
+  for (let kind: number = scanner.scan(); kind !== 17; kind = scanner.scan()) if (kind === 12 || kind === 13) found.push(scanner.getTokenValue().trim());
+  return found.sort();
 }
 
 function refuseRepeatedKeys(text: string, path: readonly string[]): void {
