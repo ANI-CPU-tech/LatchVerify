@@ -155,24 +155,29 @@ export class LockIntegrity {
     if (existing !== undefined) return existing;
     if (!create) return undefined;
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    if ((await readText(path)) !== undefined) await rm(path, { force: true });
-    // Written in full under a private name, then linked into place: link fails when the name is
-    // taken, and another process never reads a half-written key.
-    const key = randomBytes(32);
-    const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-    try {
-      await writeFile(temp, `${key.toString("hex")}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      await link(temp, path);
-      return key;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // Another process created it first: use theirs.
+    // One process at a time, looking again under the lock: otherwise a process that saw no key could
+    // take the one another has just created for a damaged one and delete it, with records signed by it.
+    return withFileLock(`${path}.lock`, async () => {
       const theirs = await readKey(path);
-      if (theirs === undefined) throw new Error(`${path} is not a valid integrity key`, { cause: error });
-      return theirs;
-    } finally {
-      await rm(temp, { force: true });
-    }
+      if (theirs !== undefined) return theirs;
+      // Written in full under a private name, so a reader never sees a half-written key. link, not
+      // rename: it fails if a version without this lock put a key there meanwhile.
+      await rm(path, { force: true });
+      const key = randomBytes(32);
+      const temp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+      try {
+        await writeFile(temp, `${key.toString("hex")}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+        await link(temp, path);
+        return key;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const other = await readKey(path);
+        if (other === undefined) throw new Error(`${path} is not a valid integrity key`, { cause: error });
+        return other;
+      } finally {
+        await rm(temp, { force: true });
+      }
+    });
   }
 }
 

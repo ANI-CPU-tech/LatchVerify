@@ -60,6 +60,19 @@ describe("LockIntegrity", () => {
     expect((await readdir(records)).filter((name) => name.includes(".tmp"))).toEqual([]);
   });
 
+  it("does not delete a key another process creates while this one looks for it", async () => {
+    for (let round = 0; round < 8; round++) {
+      const folder = join(records, String(round));
+      const paths = Array.from({ length: 16 }, (_, i) => join(dir, `lock-${i}`));
+      // Staggered, so that some look just as another finishes.
+      await Promise.all(paths.map(async (path, i) => {
+        await new Promise((done) => setTimeout(done, i % 4));
+        await new LockIntegrity(path, folder).trustContent("same");
+      }));
+      for (const path of paths) expect(await new LockIntegrity(path, folder).check("same")).toBe("trusted");
+    }
+  }, 30_000);
+
   it("never signs with a damaged key: it reads as untrusted, and the next write replaces the key", async () => {
     const integrity = new LockIntegrity(lockPath(), records);
     await integrity.trustContent("v1");
