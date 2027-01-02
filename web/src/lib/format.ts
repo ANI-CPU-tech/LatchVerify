@@ -1,12 +1,13 @@
 import { href } from "./router.js";
 import type { CapabilitySet, ClientReport, ClientServerState, ClientsReport, LatchEvent, LockFile, PendingChange, Tier, Transport } from "@schema/index.js";
+import { SERVER_TEXT, onlyHidesText, pinnedTools } from "@schema/index.js";
 
 /** Semantic color of a badge, dot or row. Maps to theme tokens in components/ui.tsx. */
 export type Tone = "neutral" | "success" | "warning" | "destructive" | "info";
 
 /** What each tier means and what the proxy does with it (src/analyze/tiers.ts). */
 export const TIER_INFO: Record<Tier, { label: string; action: string; tone: Tone }> = {
-  0: { label: "Text only", action: "auto-passed", tone: "neutral" },
+  0: { label: "Text only", action: "calls work, text waits to be read", tone: "neutral" },
   1: { label: "Narrowed", action: "auto-passed", tone: "success" },
   2: { label: "Needs review", action: "blocked until reviewed", tone: "warning" },
   3: { label: "High risk", action: "hard-blocked", tone: "destructive" },
@@ -73,11 +74,34 @@ export const slowPollKey = (pollKey: number): number => Math.floor(pollKey / 10)
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/**
- * The tier 0 and 1 changes, which "Approve all low-risk" offers to approve. Display only: the API
- * picks the changes itself (isAutoPass in src/analyze/tiers.ts).
- */
-export const lowRiskChanges = <T extends { tier: number }>(changes: readonly T[]): T[] => changes.filter((change) => change.tier <= 1);
+/** A change's tool, or what its entry for the server's own text is called. */
+export const changeName = (change: Pick<PendingChange, "toolName">): string => (change.toolName === SERVER_TEXT ? "The server's own instructions" : change.toolName);
+
+/** Waiting for a person to read, with no call blocked: first-run and server text, and rewords. */
+export const isToRead = (change: PendingChange): boolean => change.tier <= 1 && (onlyHidesText(change) || change.before !== null);
+
+/** The queue's parts, for its filter. Text a detector objects to counts as blocked: it needs a close look. */
+export type QueuePart = "all" | "blocked" | "read";
+export const inQueuePart = (change: PendingChange, part: QueuePart): boolean => part === "all" || isToRead(change) === (part === "read");
+
+/** The texts to read, grouped by server in queue order, the server's own instructions first. */
+export function textsToRead(changes: readonly PendingChange[]): Array<{ serverId: string; changes: PendingChange[] }> {
+  const groups = new Map<string, PendingChange[]>();
+  for (const change of changes.filter(isToRead)) groups.set(change.serverId, [...(groups.get(change.serverId) ?? []), change]);
+  return [...groups].map(([serverId, list]) => ({ serverId, changes: list.sort((a, b) => Number(b.toolName === SERVER_TEXT) - Number(a.toolName === SERVER_TEXT)) }));
+}
+
+/** A tool's queued texts one by one: where each stands in plain words (null for the description), and the text. */
+export function textParts(text: string): Array<{ place: string | null; text: string }> {
+  return visibleText(text)
+    .split(/\n\n(?=\[[^\]\n]+\] )/)
+    .flatMap((part) => part.split(/^(?=\[(?:instructions|serverInfo|prompts|resources|resourceTemplates)[^\]\n]*\]\n)/m))
+    .filter((part) => part !== "")
+    .map((part) => {
+      const match = /^\[([^\]\n]+)\][ \n]/.exec(part);
+      return match ? { place: match[1]!, text: part.slice(match[0].length) } : { place: null, text: part };
+    });
+}
 
 /**
  * A one-paragraph explanation of a pending change for the reviewer, and the tone to show it in.
@@ -85,6 +109,20 @@ export const lowRiskChanges = <T extends { tier: number }>(changes: readonly T[]
  * all-clear just because its capabilities did not move (hidden instructions keep them as is).
  */
 export function explainChange(change: PendingChange): { headline: string; details: string[]; tone: Tone } {
+  if (onlyHidesText(change)) {
+    const ownText = change.toolName === SERVER_TEXT;
+    const suspicious = change.tier === 3;
+    return {
+      headline: suspicious ? "This text may hide instructions. Read it closely." : ownText ? "Read what this server tells the model." : "Read this tool's text.",
+      details: [
+        ownText
+          ? "A server can send the model instructions of its own, and describe its prompts and resources."
+          : "The tool works since its server's first run, but nobody has read its text yet.",
+        `The model ${ownText && change.before !== null ? "keeps seeing the text you approved" : "does not see it"} until you approve it. No calls are blocked.`,
+      ],
+      tone: suspicious ? "destructive" : "warning",
+    };
+  }
   const gained = [...change.capabilityDelta.gained, ...change.capabilityDelta.loosened].map(capabilityLabel);
   const lost = change.capabilityDelta.lost.map(capabilityLabel);
   const critical = change.findings.filter((finding) => finding.severity === "critical").length;
@@ -109,7 +147,7 @@ export function explainChange(change: PendingChange): { headline: string; detail
   }
   // Tier 2's action reads "blocked until reviewed", which would say "until" twice in this sentence.
   const verb = change.tier === 2 || (isNew && change.tier < 2) ? "blocked" : tier.action;
-  details.push(`The proxy ${verb} calls to it${blocked ? " until you approve this definition" : ""}.`);
+  details.push(blocked ? `The proxy ${verb} calls to it until you approve this definition.` : "Calls to it still work.");
   if (!blocked) details.push("The model keeps seeing the text you approved until you approve this one, so read it first.");
   return { headline, details, tone };
 }
@@ -222,20 +260,20 @@ export function describeEvent(event: LatchEvent): { title: string; subject: stri
     case "change_detected":
       return {
         title,
-        subject: `${event.serverId} / ${event.toolName}`,
+        subject: `${event.serverId} / ${changeName(event)}`,
         detail: `Tier ${event.tier}: ${TIER_INFO[event.tier].action}`,
         tone: TIER_INFO[event.tier].tone,
       };
     case "auto_passed":
-      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `Tier ${event.tier}: ${TIER_INFO[event.tier].label.toLowerCase()}`, tone: "success" };
+      return { title, subject: `${event.serverId} / ${changeName(event)}`, detail: `Tier ${event.tier}: ${TIER_INFO[event.tier].label.toLowerCase()}`, tone: "success" };
     case "call_blocked":
-      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: event.reason, tone: "destructive" };
+      return { title, subject: `${event.serverId} / ${changeName(event)}`, detail: event.reason, tone: "destructive" };
     case "approved":
-      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `Approved by ${event.approvedBy}`, tone: "success" };
+      return { title, subject: `${event.serverId} / ${changeName(event)}`, detail: `Approved by ${event.approvedBy}`, tone: "success" };
     case "rejected":
-      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: "Rejected; the tool stays blocked", tone: "neutral" };
+      return { title, subject: `${event.serverId} / ${changeName(event)}`, detail: "Rejected; the tool stays blocked", tone: "neutral" };
     case "unrejected":
-      return { title, subject: `${event.serverId} / ${event.toolName}`, detail: `By ${event.by}; queued for review again when the server next lists it`, tone: "warning" };
+      return { title, subject: `${event.serverId} / ${changeName(event)}`, detail: `By ${event.by}; queued for review again when the server next lists it`, tone: "warning" };
     case "text_withheld":
       return { title, subject: event.serverId, detail: `Left out of what the client sees: ${event.where}`, tone: "warning" };
     case "lock_tampered":
@@ -332,7 +370,7 @@ export function serverSummaries(lock: LockFile | null, pending: PendingChange[],
       highest === 3
         ? { label: "High-risk change", tone: "destructive" }
         : highest !== null
-          ? { label: "Review needed", tone: "warning" }
+          ? { label: queued.every(isToRead) ? "Text to read" : "Review needed", tone: "warning" }
           : entry?.trustOnFirstUse === true
             ? { label: "Linked, waiting for first run", tone: "neutral" }
             : entry
@@ -343,7 +381,7 @@ export function serverSummaries(lock: LockFile | null, pending: PendingChange[],
       pinned: entry !== undefined,
       transport: entry?.transport ?? null,
       program: entry?.program ?? null,
-      approvedTools: entry?.tools.length ?? 0,
+      approvedTools: entry ? pinnedTools(entry).length : 0,
       pending: queued.length,
       highestPendingTier: highest,
       firstPendingId: queued[0]?.id ?? null,
@@ -354,8 +392,8 @@ export function serverSummaries(lock: LockFile | null, pending: PendingChange[],
   });
 }
 
-/** Number of tools pinned in latch.lock. */
-export const approvedToolCount = (lock: LockFile): number => Object.values(lock.servers).reduce((n, server) => n + server.tools.length, 0);
+/** Number of tools in latch.lock whose text a person has approved; tools of a first run wait to be read. */
+export const approvedToolCount = (lock: LockFile): number => Object.values(lock.servers).reduce((n, server) => n + pinnedTools(server).filter((tool) => !tool.unread).length, 0);
 
 /** The most recent approvedAt in latch.lock, or null for an empty lockfile. */
 export function lastApproval(lock: LockFile): { at: string; by: string; tool: string } | null {
@@ -395,7 +433,7 @@ export function clientServerStatus(server: ClientServerState, answer: ClientRepo
       : { label: "Not protected", tone: "neutral", detail: "The client starts it directly. Connect the client to put it behind latch." };
   }
   if (server.pin === "absent") return { label: "Not in latch.lock", tone: "warning", detail: "Linked, but latch.lock does not list it: every call is blocked until it is pinned." };
-  if (server.pin === "first_run") return { label: "Pinned on first run", tone: "neutral", detail: "Its tools are pinned the first time the client starts it." };
+  if (server.pin === "first_run") return { label: "Pinned on first run", tone: "neutral", detail: "Its tools are pinned the first time the client starts it. The model sees their descriptions once you approve them." };
   if (summary !== undefined && summary.pending > 0) return { ...summary.status, detail: `${summary.pending} ${summary.pending === 1 ? "change waits" : "changes wait"} for review.` };
   return { label: "Protected", tone: "success", detail: `${server.tools} ${server.tools === 1 ? "tool" : "tools"} pinned in latch.lock.` };
 }
@@ -455,6 +493,16 @@ export function overallStatus({ queue, coverage, failed }: { queue: readonly Pen
       title: `${plural(highRisk.length, "high-risk change")} blocked`,
       detail: `${names.join(", ")}${highRisk.length > 3 ? ` and ${highRisk.length - 3} more` : ""}: calls are refused until you decide.`,
       action: { label: "Review now", href: href({ page: "review", id: highRisk[0]!.id }) },
+    };
+  }
+  const toRead = queue?.filter(isToRead) ?? [];
+  if (queue && toRead.length > 0 && toRead.length === queue.length) {
+    const servers = textsToRead(toRead).map((group) => group.serverId);
+    return {
+      tone: "warning",
+      title: `${plural(toRead.length, "text")} to read`,
+      detail: `Everything works. Your AI sees what ${servers.slice(0, 3).join(", ")}${servers.length > 3 ? ` and ${servers.length - 3} more` : ""} ${servers.length === 1 ? "says" : "say"} once you approve it.`,
+      action: { label: "Read and approve", href: href({ page: "review", id: null }) },
     };
   }
   if (queue && queue.length > 0) {

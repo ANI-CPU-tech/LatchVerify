@@ -57,8 +57,12 @@ is signal.
 
 The model reads only tool text you approved. When a tool is reworded it keeps working, and the model
 keeps seeing the approved description until you accept the new one with `latch review`. A hidden
-instruction added later does not get through, however it is worded. What a server serves on its very
-first run is trusted unless a detector objects, so read a new server's tools once with `latch inspect`.
+instruction added later does not get through, however it is worded.
+
+The same goes for a new server. Its tools work at once, but the model sees "waiting for review" in
+place of their descriptions, and nothing of the server's own instructions and prompt descriptions,
+until you have read them: **Read all** on the Review Queue shows a server's texts on one page, with
+one button to approve them.
 
 ## How it works
 

@@ -1,9 +1,10 @@
-import type { Tier } from "@schema/index.js";
+import { type PendingChange, type Tier, onlyHidesText } from "@schema/index.js";
 import { TIER_INFO } from "../lib/format";
 import { Badge } from "./ui";
 
-/** The backend-assigned tier. The UI only displays it; the proxy decides what it blocks. */
-export function TierBadge({ tier }: { tier: Tier }) {
+/** Tier number and name, colored by what the proxy does with it. With `change`, a text that only waits to be read says so. */
+export function TierBadge({ tier, change }: { tier: Tier; change?: PendingChange }) {
+  if (change && tier < 2 && onlyHidesText(change)) return <Badge tone="info">Text to read</Badge>;
   const info = TIER_INFO[tier];
   return (
     <Badge tone={info.tone} className="font-mono">

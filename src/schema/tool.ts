@@ -76,5 +76,19 @@ export const ToolRecordSchema = z.object({
   /** MCP protocol revision the definition was captured under, e.g. "2025-06-18". */
   specVersion: z.string().min(1),
   advisory: LlmAdvisorySchema.optional(),
+  /**
+   * Pinned on the server's first run, so its calls pass, but nobody has read its text yet: the model
+   * sees a notice in its place until a person approves it, which drops this flag.
+   */
+  unread: z.literal(true).optional(),
 });
 export type ToolRecord = z.infer<typeof ToolRecordSchema>;
+
+/**
+ * The name under which latch.lock and the queue hold a server's own text (its instructions, prompts
+ * and resource descriptions; proxy/server-text.ts). No tool may use it, and no call is made to it.
+ */
+export const SERVER_TEXT = "(server text)";
+
+/** The pins of `server` that are tools, without the entry for its own text. */
+export const pinnedTools = <T extends { name: string }>(server: { tools: readonly T[] }): T[] => server.tools.filter((tool) => tool.name !== SERVER_TEXT);

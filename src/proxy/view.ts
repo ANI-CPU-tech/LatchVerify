@@ -4,6 +4,10 @@ import type { McpTool } from "../schema/index.js";
 export const CHANGED_DESCRIPTION =
   "[LatchVerify] This tool still works, but its description changed after it was approved, so the new text is not shown until a person accepts it with `latch review`.";
 
+/** Description of a tool pinned on the server's first run, until a person has read its own. */
+export const UNREAD_DESCRIPTION =
+  "[LatchVerify] This tool works, but its server is new and nobody has read its description yet, so it is not shown. Ask the user to run `latch review` (or open LatchVerify) to read and approve it.";
+
 /** Schema members that hold text for people and models, never a rule. */
 const PROSE_KEYS: ReadonlySet<string> = new Set(["description", "title", "$comment"]);
 
@@ -21,7 +25,7 @@ const GONE = Symbol("left out");
  * approved) already had. A reworded description is replaced by the approved one; any other new
  * string stays only when it is a single short word. So the wording of an attack does not matter.
  */
-export function withApprovedText(tool: McpTool, approved: McpTool | undefined): McpTool {
+export function withApprovedText(tool: McpTool, approved: McpTool | undefined, notice = CHANGED_DESCRIPTION): McpTool {
   const { title: _title, description: _description, annotations, inputSchema, ...rest } = tool;
   const known = new Set<string>();
   collectStrings(approved, known);
@@ -29,7 +33,7 @@ export function withApprovedText(tool: McpTool, approved: McpTool | undefined): 
   return {
     ...rest,
     ...(approved?.title === undefined ? {} : { title: approved.title }),
-    description: approved === undefined ? CHANGED_DESCRIPTION : (approved.description ?? ""),
+    description: approved === undefined ? notice : (approved.description ?? ""),
     inputSchema: { type: "object", ...(cleanSchema(inputSchema, approved?.inputSchema, known) as object) },
     ...(notes === undefined ? {} : { annotations: notes as McpTool["annotations"] }),
     ...(rest.outputSchema === undefined ? {} : { outputSchema: cleanSchema(rest.outputSchema, approved?.outputSchema, known) }),

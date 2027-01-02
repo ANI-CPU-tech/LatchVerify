@@ -1,6 +1,7 @@
+import { onlyHidesText } from "@schema/index.js";
 import type { KeyboardEvent } from "react";
 import type { ReviewItem } from "../lib/api";
-import { plural, relativeTime } from "../lib/format";
+import { changeName, plural, relativeTime } from "../lib/format";
 import { navKeyTarget } from "../lib/nav";
 import { href } from "../lib/router";
 import { navigate } from "../lib/useRoute";
@@ -44,12 +45,12 @@ export function PendingList({ items, selectedId }: Props) {
                   selected ? "border-primary shadow-card ring-1 ring-primary" : ""
                 }`}
               >
-                <span className="block break-words font-mono text-sm font-semibold">{change.toolName}</span>
+                <span className="block break-words font-mono text-sm font-semibold">{changeName(change)}</span>
                 <span className="mt-1.5 block">
-                  <TierBadge tier={change.tier} />
+                  <TierBadge tier={change.tier} change={change} />
                 </span>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  {change.serverId} · {change.before ? "changed" : "new tool"} · {change.findings.length > 0 && `${plural(change.findings.length, "finding")} · `}
+                  {change.serverId} · {onlyHidesText(change) ? "not read yet" : change.before ? "changed" : "new tool"} · {change.findings.length > 0 && `${plural(change.findings.length, "finding")} · `}
                   <time dateTime={change.detectedAt}>{relativeTime(change.detectedAt)}</time>
                 </p>
               </a>

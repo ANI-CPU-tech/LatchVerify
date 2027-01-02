@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { isDeepStrictEqual } from "node:util";
 import type { LlmOptions } from "../analyze/llm.js";
 import type { LogLevel } from "../config/env.js";
 import { createLogger } from "../log.js";
@@ -68,6 +69,8 @@ const MAX_WAITING_BYTES = 8 * 1024 * 1024;
 
 /** How long one look at latch.lock and the queue serves calls that were already waiting. */
 const REFRESH_REUSE_MS = 50;
+/** How often an idle proxy looks for a decision on a change that waits for one. */
+const DECISION_POLL_MS = 2_000;
 
 /** Signals passed on to the real server. The proxy itself exits when the server does. */
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -243,6 +246,10 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   });
 
   const outbox: JsonRpcMessage[] = [];
+  /** Messages of the proxy's own for the client, written after the frame being routed. */
+  const clientOutbox: JsonRpcMessage[] = [];
+  /** The client has fetched the tools, so it holds a list that an approval can outdate. */
+  let clientListed = false;
   /** The client sent something since refresh() last read the files, so what it read may be older than a call. */
   let arrivedSinceRefresh = true;
   let refreshedAt = -Infinity;
@@ -322,6 +329,9 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
         try {
           const current = ctx.lockfile;
           ctx.lockfile = await loadLockfile(async () => current);
+          // An approval changes what the client may see: have it fetch the list again.
+          const pins = (lock: LockFile) => (Object.hasOwn(lock.servers, options.serverId) ? lock.servers[options.serverId]!.tools : []);
+          if (clientListed && !isDeepStrictEqual(pins(current), pins(ctx.lockfile))) clientOutbox.push({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
           logger.debug(`reloaded ${options.lockfilePath}`);
         } catch (error) {
           logger.warn(`kept the previous latch.lock: ${error instanceof Error ? error.message : String(error)}`);
@@ -344,6 +354,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
       }, exitGraceMs);
       return;
     }
+    if (direction === "client->server" && frame.message !== null && "method" in frame.message && frame.message.method === "tools/list") clientListed = true;
     let decision: InterceptDecision;
     try {
       decision = await routeFrame(ctx, direction, frame);
@@ -360,6 +371,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   };
   const sendOutbox = () => {
     for (const message of outbox.splice(0)) toServer.write(serialize(message));
+    for (const message of clientOutbox.splice(0)) toClient.write(serialize(message));
   };
 
   // Client frames held while the server's tools are unverified; null when nothing is held.
@@ -436,6 +448,17 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   // Registered after readFrames, so it has delivered a final unterminated line by now.
   input.once("end", () => enqueue(() => fromClient(END)));
 
+  // While something waits for a person, notice their decision even if the client is idle. In the
+  // queue like a frame, so it never changes the state a frame is being judged by.
+  const decisionTimer = setInterval(() => {
+    if (!clientListed || !ctx.pending.some((change) => change.serverId === options.serverId)) return;
+    enqueue(async () => {
+      await ctx.refresh(true);
+      sendOutbox();
+    });
+  }, DECISION_POLL_MS);
+  decisionTimer.unref();
+
   const handlers = FORWARDED_SIGNALS.map((signal) => {
     const handler = () => {
       log(`received ${signal}; passing it on to the server`);
@@ -458,6 +481,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
     return code;
   } finally {
     clearTimeout(holdTimer);
+    clearInterval(decisionTimer);
     clearTimeout(escalation);
     process.off("exit", killWithProxy);
     stopClient();

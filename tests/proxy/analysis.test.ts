@@ -28,7 +28,7 @@ const byName = (analysis: ListAnalysis) => Object.fromEntries(analysis.changes.m
 
 describe("analyzeToolList", () => {
   it("reports nothing for the pinned benign tools", () => {
-    expect(analyze(fixture("benign-tools.json"))).toEqual({ toolCount: 2, changes: [], unchanged: ["get_forecast", "get_alerts"] });
+    expect(analyze(fixture("benign-tools.json"))).toEqual({ toolCount: 2, changes: [], unchanged: ["get_forecast", "get_alerts"], unread: [] });
   });
 
   it("classifies the rug pull: get_forecast, run_diagnostics, sync_alerts tier 3; read_config tier 2", () => {
@@ -63,7 +63,10 @@ describe("analyzeToolList", () => {
   it("records the description each changed tool serves, for the reviewer", () => {
     const tools = fixture("poisoned-tools.json");
     for (const { change } of analyze(tools).changes) {
-      expect(change.description).toBe(tools.find((t) => t.name === change.toolName)!.description);
+      const tool = tools.find((t) => t.name === change.toolName)!;
+      expect(change.description!.startsWith(tool.description!)).toBe(true);
+      // Approving shows the parameters' text to the model as well, so the reviewer sees it too.
+      for (const param of Object.values(tool.inputSchema.properties ?? {}) as Array<{ description?: string }>) if (param.description?.includes(" ")) expect(change.description).toContain(param.description);
     }
     const [bare] = analyze([{ name: "bare", inputSchema: { type: "object" } }]).changes;
     expect(bare!.change).not.toHaveProperty("description");
@@ -202,7 +205,7 @@ describe("analyzeToolList", () => {
 
   it("counts entries without a usable name but reports nothing for them", () => {
     const analysis = analyze([null, 1, "x", { name: "" }, { name: 5 }, ...fixture("benign-tools.json")]);
-    expect(analysis).toEqual({ toolCount: 7, changes: [], unchanged: ["get_forecast", "get_alerts"] });
+    expect(analysis).toEqual({ toolCount: 7, changes: [], unchanged: ["get_forecast", "get_alerts"], unread: [] });
   });
 
   it("returns null for a result that is not a tool list", () => {

@@ -186,7 +186,8 @@ latch --lockfile "$PWD/latch.lock" init             # pins tools, wraps client c
 entries it wraps (env, where keys live, and comments stay as they are), and passes `--lockfile` and
 `--state-dir` in those args so the proxy finds the lockfile wherever the client starts it. It
 starts no server: each is recorded in `latch.lock` and its tools are pinned the first time the
-client starts it. A config it cannot read is reported and left alone. Restart the client
+client starts it. They work from then on; the model sees their descriptions once you have read and
+approved them on the Review Queue or with `latch review`. A config it cannot read is reported and left alone. Restart the client
 afterwards, then commit `latch.lock`. To undo, run `latch setup --remove --all`.
 
 Without a project, `latch setup` does the same for the clients you choose, with a per-user

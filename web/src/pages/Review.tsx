@@ -2,13 +2,20 @@ import type { Rejection } from "@schema/index.js";
 import { useEffect, useState } from "react";
 import { ChangeDetail, type ChangeActions } from "../components/ChangeDetail";
 import { PendingList } from "../components/PendingList";
+import { TextReader } from "../components/TextReader";
 import { TierBadge } from "../components/TierBadge";
 import { EmptyState, ErrorState, LoadingState, PageHeader, Panel, buttonClass, inputClass } from "../components/ui";
-import { ApiUnreachableError, approveChange, approveLowRisk, rejectChange, unrejectChange, type ReviewItem } from "../lib/api";
+import { ApiUnreachableError, approveChange, rejectChange, unrejectChange, type ReviewItem } from "../lib/api";
 import { describeError, useData } from "../lib/data";
-import { changeMatches, dateTime, lowRiskChanges, plural, relativeTime, sentence } from "../lib/format";
+import { type QueuePart, changeMatches, changeName, dateTime, inQueuePart, plural, relativeTime, sentence } from "../lib/format";
 import { shortcutOf } from "../lib/shortcutEvent";
 import { navigate } from "../lib/useRoute";
+
+const QUEUE_PARTS = [
+  ["all", "All"],
+  ["blocked", "Needs a decision"],
+  ["read", "To read"],
+] as const satisfies ReadonlyArray<readonly [QueuePart, string]>;
 
 /** From this many changes on, the queue has a filter. */
 const FILTER_FROM = 5;
@@ -52,7 +59,12 @@ export function Review({ selectedId }: { selectedId: string | null }) {
   const [filter, setFilter] = useState("");
   // Once shown, the box stays while it holds text, or a shrinking queue would hide what filters it.
   const filterable = items.length >= FILTER_FROM || filter !== "";
-  const shown = filterable ? items.filter((item) => changeMatches(item.change, filter.trim())) : items;
+  const count = (which: QueuePart) => items.filter((item) => inQueuePart(item.change, which)).length;
+  // Only worth a choice while the queue holds both kinds.
+  const [chosenPart, setPart] = useState<QueuePart>("all");
+  const mixed = count("blocked") > 0 && count("read") > 0;
+  const part = mixed ? chosenPart : "all";
+  const shown = items.filter((item) => inQueuePart(item.change, part) && (!filterable || changeMatches(item.change, filter.trim())));
   // An unknown, stale or filtered-out id falls back to the first item, so the selection always exists.
   const selected = shown.find((item) => item.change.id === selectedId) ?? shown[0];
 
@@ -86,7 +98,7 @@ export function Review({ selectedId }: { selectedId: string | null }) {
 
   const name = (id: string) => {
     const change = items.find((item) => item.change.id === id)?.change;
-    return change ? `${change.serverId}/${change.toolName}` : id;
+    return change ? `${change.serverId}/${changeName(change)}` : id;
   };
 
   const actions: ChangeActions | undefined =
@@ -98,7 +110,7 @@ export function Review({ selectedId }: { selectedId: string | null }) {
           },
           onReject: async (id) => {
             await rejectChange(id);
-            settle(id, `Rejected ${name(id)}. The tool stays blocked; latch.lock was not changed.`);
+            settle(id, `Rejected ${name(id)}. What it serves stays blocked or hidden; latch.lock was not changed.`);
           },
         }
       : undefined;
@@ -107,7 +119,7 @@ export function Review({ selectedId }: { selectedId: string | null }) {
     <>
       <PageHeader
         title="Review Queue"
-        description="Tool definitions that differ from latch.lock, highest tier first. The proxy blocks tier 2 and 3 until you decide."
+        description="Tool definitions that differ from latch.lock, highest tier first. The proxy blocks tier 2 and 3 until you decide, and your AI reads only text you approved."
       />
 
       {/*
@@ -142,8 +154,8 @@ export function Review({ selectedId }: { selectedId: string | null }) {
       )}
 
       {actions && (
-        <LowRiskBar
-          items={items}
+        <TextReader
+          changes={items.map((item) => item.change)}
           onApproved={(ids, message) => {
             setDecided((current) => new Set([...current, ...ids]));
             setAnnouncement(message);
@@ -154,6 +166,15 @@ export function Review({ selectedId }: { selectedId: string | null }) {
 
       {items.length > 1 && (
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {mixed && (
+            <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+              {QUEUE_PARTS.map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={part === id} className={buttonClass(part === id ? "primary" : "secondary", "sm")} onClick={() => setPart(id)}>
+                  {label} ({count(id)})
+                </button>
+              ))}
+            </div>
+          )}
           {filterable && (
             <div className="flex flex-wrap items-center gap-3 text-sm">
               <label className="sr-only" htmlFor="queue-filter">
@@ -183,7 +204,10 @@ export function Review({ selectedId }: { selectedId: string | null }) {
       {items.length > 0 && shown.length === 0 && (
         <Panel>
           <EmptyState title="No changes match">
-            <button type="button" className={`${buttonClass("secondary", "sm")} mt-2`} onClick={() => setFilter("")}>
+            <button type="button" className={`${buttonClass("secondary", "sm")} mt-2`} onClick={() => {
+                setFilter("");
+                setPart("all");
+              }}>
               Clear the filter
             </button>
           </EmptyState>
@@ -207,42 +231,6 @@ export function Review({ selectedId }: { selectedId: string | null }) {
         />
       )}
     </>
-  );
-}
-
-/** Approve every tier 0 and 1 change (no capability gained or loosened) in one step. */
-function LowRiskBar({ items, onApproved }: { items: ReviewItem[]; onApproved: (ids: string[], message: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const safe = lowRiskChanges(items.map((item) => item.change));
-  if (safe.length === 0) return null;
-  const approve = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await approveLowRisk();
-      const skipped = result.skipped > 0 ? ` ${plural(result.skipped, "change")} could not be recorded and stay queued.` : "";
-      onApproved(
-        safe.map((change) => change.id),
-        `Approved ${plural(result.approved, "low-risk change")}. latch.lock was updated: commit it and open a pull request.${skipped}`,
-      );
-    } catch (failure) {
-      setError(describeError(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card-glass px-4 py-3 text-sm shadow-card backdrop-blur-sm">
-      <p>
-        <span className="font-medium">{plural(safe.length, "low-risk change")}</span>
-        <span className="text-muted-foreground"> (tier 0 or 1: no capability gained or loosened)</span>
-        {error && <span role="alert" className="block text-destructive">{sentence(error)}</span>}
-      </p>
-      <button type="button" className={buttonClass("primary", "sm")} disabled={busy} onClick={() => void approve()}>
-        {busy ? "Approving..." : `Approve ${safe.length === 1 ? "it" : `all ${safe.length}`}`}
-      </button>
-    </div>
   );
 }
 

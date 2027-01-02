@@ -1,3 +1,4 @@
+import { UNREAD_DESCRIPTION } from "../../src/proxy/view.js";
 import { launchHash, programName } from "../../src/analyze/hash.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -12,6 +13,7 @@ import { WITHHELD_DESCRIPTION, startProxy, type ProxyOptions } from "../../src/p
 import { readEvents } from "../../src/store/events.js";
 import { applyApproval, emptyLockfile, linkServer, readLockfile, serializeLockfile, writeLockfile } from "../../src/store/lockfile.js";
 import { runLockAccept } from "../../src/commands/lock.js";
+import { approveLowRisk } from "../../src/store/decisions.js";
 import { dequeue, readPending, writePending } from "../../src/store/pending.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -102,6 +104,28 @@ const echo = { args: ["-e", echoServer(benignTools)] };
 const silent = { args: ["-e", echoServer(benignTools).replace("if (m.id === undefined)", 'if (m.id === undefined || m.method === "tools/list")')] };
 
 describe("startProxy", () => {
+  it("tells an open chat to fetch the tools again once their text is approved", async () => {
+    const lockfile = join(stateDir, "latch.lock");
+    await writeLockfile(lockfile, linkServer(emptyLockfile(), "weather", process.execPath, echo.args, new Date()));
+    const { messages } = await run(echo, [
+      request(1, "tools/list"),
+      (out) => waitFor(() => out().includes('"id":1')),
+      async () => {
+        const { approved } = await approveLowRisk({ lockfilePath: lockfile, stateDir, reviewer: "dev", now: new Date() });
+        expect(approved.length).toBeGreaterThan(0);
+      },
+      // The client says nothing meanwhile.
+      (out) => waitFor(() => out().includes("list_changed")),
+      request(3, "tools/list"),
+      (out) => waitFor(() => out().includes('"id":3')),
+    ], { lockfilePath: lockfile });
+    expect(messages.filter((m) => m.method === "notifications/tools/list_changed")).toHaveLength(1);
+    const text = (id: number) => JSON.stringify(messages.find((m) => m.id === id));
+    expect(text(1)).toContain(UNREAD_DESCRIPTION);
+    expect(text(3)).not.toContain(UNREAD_DESCRIPTION);
+    expect(text(3)).toContain((benignTools[0] as { description: string }).description);
+  });
+
   it("blocks the rug-pulled get_forecast after list_changed (task Verify)", async () => {
     const { code, messages } = await run(evil, [
       request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } }),
@@ -511,7 +535,10 @@ describe("startProxy, first run of a server linked to be trusted on first use", 
       ["get_alerts", "first-run@example.com"],
       ["get_forecast", "first-run@example.com"],
     ]);
-    expect(await readPending(stateDir)).toEqual([]);
+    // They work at once, but the model sees their text only once a person has read it.
+    expect((await readPending(stateDir)).map((change) => [change.toolName, change.tier, change.before?.unread])).toEqual([["get_forecast", 0, true], ["get_alerts", 0, true]]);
+    const listed = (messages.find((m) => m.id === 1) as { result: { tools: Array<{ description: string }> } }).result.tools;
+    expect(listed.map((tool) => tool.description)).toEqual([UNREAD_DESCRIPTION, UNREAD_DESCRIPTION]);
     expect(stderr.join("")).toContain("weather: first run, so its tools were pinned (trust on first use): get_forecast, get_alerts");
   });
 
@@ -535,7 +562,7 @@ describe("startProxy, first run of a server linked to be trusted on first use", 
     const listed = (messages.find((m) => m.id === 1) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
     expect(listed.find((tool) => tool.name === "run_command")!.description).toBe(WITHHELD_DESCRIPTION);
     expect((await readLockfile(linkedLock)).servers.weather!.tools.map((tool) => tool.name)).toEqual(["get_alerts", "get_forecast"]);
-    expect((await readPending(stateDir)).map((change) => [change.toolName, change.tier, change.before])).toEqual([["run_command", 3, null]]);
+    expect((await readPending(stateDir)).filter((change) => change.before?.unread !== true).map((change) => [change.toolName, change.tier, change.before])).toEqual([["run_command", 3, null]]);
   });
 
   it("does not trust a mark added to latch.lock outside LatchVerify", async () => {

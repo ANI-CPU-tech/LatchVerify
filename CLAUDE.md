@@ -73,7 +73,10 @@ a regression test first.
 - **`latch.lock` is committed.** Only `.latch/` is gitignored.
 - **The model reads only approved tool text.** `clientView` (`proxy/interceptor.ts`) and `proxy/view.ts`
   decide what the client sees of each tool; `store/approved.ts` holds the approved text, used only when
-  it hashes to the pin. Never forward a changed or new tool's own text, whatever its tier.
+  it hashes to the pin. Never forward a changed or new tool's own text, whatever its tier. A first run's
+  pins are `unread: true`: callable, text hidden, queued at tier 0 until approved. The server's own text
+  (instructions, serverInfo, prompt and resource descriptions; `proxy/server-text.ts`) is pinned as one
+  pseudo-tool named `SERVER_TEXT`; count or list tools with `pinnedTools()`, which leaves it out.
 - **Annotations are claims.** `readOnlyHint`, `destructiveHint` and `openWorldHint`
   go in `capabilities.declared` and never override derived capabilities.
 
@@ -196,7 +199,7 @@ settings.json's `devMode`, the Settings switch, read per request, unless `--dev`
 for the run, which is `devLocked`; the `devOnly` middleware 404s `/api/dev/*` and `/api/simulate` while it is off), `GET /api/clients`
 (per client: answer, files, each server's program, link and pin state; never args or env),
 `POST /api/clients/:id/connect|disconnect`, `GET|PUT /api/settings`, `GET /api/pending`, `GET /api/pending/:id`,
-`POST /api/pending/:id/approve|reject`, `POST /api/pending/approve-safe` (every tier 0 and 1 change), `GET /api/rejected`,
+`POST /api/pending/:id/approve|reject`, `POST /api/pending/approve-safe` (`{ ids }`: those the person was shown, tier 0 and 1 only), `GET /api/rejected`,
 `POST /api/rejected/:changeId/remove` (logs `unrejected`), `POST /api/servers/:id/forget`, `GET /api/events?limit=`, `GET /api/lockfile`,
 `GET /api/lockfile/git` (read-only `git status`/`git log` of `latch.lock`, in
 `src/ui/git.ts`), `/api/dev/presets` (development mode only), `POST /api/simulate` (development mode only, otherwise 404: a rug pull rehearsed in memory by
@@ -222,6 +225,8 @@ loopback hosts; writes, and every POST, need the `X-Latch-Client` header and a l
   property. Keyframes: `ui-rise`, `ui-fade` and `ui-pop` in `index.css`.
 - The review queue (`components/PendingList.tsx`) steps with Up/Down, Home and End, selecting
   the change it lands on; `navigate(route, { replace: true })` keeps that out of the Back history.
+- `components/TextReader.tsx` shows the text that only waits to be read (`isToRead`), a server at a time, with
+  Approve below the last one; it approves the ids it showed, never "everything".
 - Dropdowns use `components/Select.tsx` (themed, WAI-ARIA select-only combobox; key logic in
   `lib/listbox.ts`), never a native `<select>`, whose popup the OS paints in its own colors.
 - `lib/data.tsx` loads the queue, lockfile, events, git status, clients, settings and rejections once and

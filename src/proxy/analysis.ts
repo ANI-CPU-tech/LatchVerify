@@ -8,11 +8,13 @@ import { detectUnicode } from "../analyze/unicode.js";
 import {
   MAX_SERVED_DESCRIPTION,
   McpToolSchema,
+  SERVER_TEXT,
   type Finding,
   type LockFile,
   type McpTool,
   type PendingChange,
   type ToolRecord,
+  onlyHidesText,
 } from "../schema/index.js";
 import { findRecord } from "../store/lockfile.js";
 
@@ -39,6 +41,8 @@ export interface ListAnalysis {
   changes: DetectedChange[];
   /** Tools whose definition matches latch.lock exactly. */
   unchanged: string[];
+  /** Those of `unchanged` pinned on the first run whose text nobody has read yet, for the queue. */
+  unread: DetectedChange[];
 }
 
 /**
@@ -73,11 +77,11 @@ export function analyzeToolList(
   const counts = new Map<string, number>();
   for (const { name } of named) if (name !== null) counts.set(name, (counts.get(name) ?? 0) + 1);
 
-  const analysis: ListAnalysis = { toolCount: result.tools.length, changes: [], unchanged: [] };
+  const analysis: ListAnalysis = { toolCount: result.tools.length, changes: [], unchanged: [], unread: [] };
   const context: ToolContext = { serverId, lockfile, specVersion: specVersion ?? UNKNOWN_SPEC_VERSION, now, knownTools };
   const reported = new Set<string>();
   for (const { raw, name } of named) {
-    if (name === null || reported.has(name)) continue;
+    if (name === null || name === SERVER_TEXT || reported.has(name)) continue;
     reported.add(name);
     const listed = counts.get(name)!;
     const outcome =
@@ -85,7 +89,10 @@ export function analyzeToolList(
         ? unanalyzable(context, name, named.filter((tool) => tool.name === name).map((tool) => tool.raw), `the tool is listed ${listed} times; a client could call either definition`)
         : analyzeTool(context, name, raw);
     if (outcome === "unchanged") analysis.unchanged.push(name);
-    else analysis.changes.push(outcome);
+    else if (onlyHidesText(outcome.change)) {
+      analysis.unchanged.push(name);
+      analysis.unread.push(outcome);
+    } else analysis.changes.push(outcome);
   }
   return analysis;
 }
@@ -110,7 +117,9 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
   const before = findRecord(context.lockfile, context.serverId, name) ?? null;
   try {
     const hashes = hashTool(tool);
-    if (before !== null && before.hashes.composite === hashes.composite) return "unchanged";
+    if (before !== null && before.hashes.composite === hashes.composite) {
+      return before.unread === true ? textChange(tool, before, before.capabilities, context) : "unchanged";
+    }
 
     const { capabilities, findings } = extractCapabilities(tool, context.knownTools);
     findings.push(...textFindings(tool, context.knownTools));
@@ -141,7 +150,7 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
         after,
         capabilityDelta,
         findings,
-        ...(tool.description === undefined ? {} : { description: servedDescription(tool.description) }),
+        ...reviewText(tool),
       },
       reason: decision.reason,
       tool,
@@ -149,6 +158,63 @@ function analyzeTool(context: ToolContext, name: string, raw: unknown): Detected
   } catch (error) {
     return unanalyzable(context, name, raw, error instanceof Error ? error.message : String(error));
   }
+}
+
+/**
+ * A change that only asks a person to read the text of `tool`; `before` is its pin, if any. Tier 3
+ * when a detector objects, so that it is not approved in passing, else tier 0.
+ */
+export function textChange(
+  tool: McpTool,
+  before: ToolRecord | null,
+  capabilities: ToolRecord["capabilities"],
+  context: { serverId: string; specVersion: string | null; now: Date; knownTools?: readonly string[] },
+): DetectedChange {
+  const findings = textFindings(tool, context.knownTools ?? []);
+  const suspicious = findings.some(({ severity }) => severity === "critical");
+  const at = context.now.toISOString();
+  return {
+    change: {
+      id: newChangeId(),
+      serverId: context.serverId,
+      toolName: tool.name,
+      tier: suspicious ? 3 : 0,
+      detectedAt: at,
+      before,
+      after: {
+        name: tool.name,
+        serverId: context.serverId,
+        hashes: hashTool(tool),
+        capabilities,
+        approvedBy: UNAPPROVED,
+        approvedAt: at,
+        specVersion: context.specVersion ?? UNKNOWN_SPEC_VERSION,
+      },
+      capabilityDelta: { gained: [], lost: [], loosened: [] },
+      findings,
+      ...reviewText(tool),
+    },
+    reason: suspicious ? "its text may hide instructions" : "nobody has read its text yet",
+    tool,
+  };
+}
+
+/**
+ * Everything the model would read of `tool`, for the reviewer: its description, then any title, the
+ * parameters' descriptions and every other string longer than a word. Approving shows all of it to
+ * the model, so none of it may go unseen.
+ */
+function reviewText(tool: McpTool): { description?: string } {
+  const more: string[] = [];
+  const walk = (node: unknown, at: string): void => {
+    if (typeof node === "string") {
+      if (/\s/.test(node) || node.length > 40) more.push(`[${at}] ${node}`);
+    } else if (Array.isArray(node)) node.forEach((item, i) => walk(item, `${at}[${i}]`));
+    else if (isPlainObject(node)) for (const [key, child] of Object.entries(node)) walk(child, at === "" ? key : `${at}.${key}`);
+  };
+  if (tool.name !== SERVER_TEXT) walk({ title: tool.title, parameters: tool.inputSchema.properties, schema: { ...tool.inputSchema, properties: undefined }, annotations: tool.annotations }, "");
+  if (tool.description === undefined && more.length === 0) return {};
+  return { description: servedDescription([tool.description ?? "", ...more].filter((text) => text !== "").join("\n\n")) };
 }
 
 /** `text` cut to MAX_SERVED_DESCRIPTION, with a note saying how much was left out. */
@@ -273,13 +339,13 @@ function hidesInstructions(text: string): boolean {
 /**
  * `node` without the strings and members that hide instructions or invisible text, and where each
  * was ("prompts[2].description"). `node` itself when there are none. Values nested too deep to check
- * are removed as well.
+ * are removed as well. Strings in `approved` stay: a person read them.
  */
-export function scrub(node: unknown): { value: unknown; removed: string[] } {
+export function scrub(node: unknown, approved: ReadonlySet<string> = new Set()): { value: unknown; removed: string[] } {
   const removed: string[] = [];
   const GONE = Symbol("removed");
   const visit = (value: unknown, path: string, depth: number): unknown => {
-    if (depth > MAX_CANONICAL_DEPTH || (typeof value === "string" && hidesInstructions(value))) {
+    if (depth > MAX_CANONICAL_DEPTH || (typeof value === "string" && !approved.has(value) && hidesInstructions(value))) {
       removed.push(path);
       return GONE;
     }

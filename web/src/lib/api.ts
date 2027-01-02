@@ -246,9 +246,9 @@ const LowRiskResultSchema = z.object({ approved: z.number().int().nonnegative(),
 const ForgetResultSchema = z.object({ tools: z.number().int().nonnegative(), pending: z.number().int().nonnegative(), rejections: z.number().int().nonnegative() });
 const post = { method: "POST", headers: { [CLIENT_HEADER]: CLIENT_NAME } } as const;
 
-/** Approves every tier 0 and 1 change at once. Resolves with how many were approved and skipped. */
-export async function approveLowRisk(): Promise<z.infer<typeof LowRiskResultSchema>> {
-  return getJson("/api/pending/approve-safe", LowRiskResultSchema, "approval result", undefined, post);
+/** Approves those of `ids` that are tier 0 or 1, at once. Resolves with how many were approved and skipped. */
+export async function approveLowRisk(ids: readonly string[]): Promise<z.infer<typeof LowRiskResultSchema>> {
+  return getJson("/api/pending/approve-safe", LowRiskResultSchema, "approval result", undefined, { ...post, headers: { ...post.headers, "content-type": "application/json" }, body: JSON.stringify({ ids }) });
 }
 
 /** The rejected definitions, oldest first (GET /api/rejected). */

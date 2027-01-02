@@ -1,3 +1,4 @@
+import { pinnedTools } from "@schema/index.js";
 import { useEffect, useState } from "react";
 import { ChevronRightIcon } from "../components/icons";
 import { Select } from "../components/Select";
@@ -33,7 +34,7 @@ export function Tools({ server, query = {} }: { server: string | null; query?: Q
   const tools = lock
     ? serverIds
         .filter((id) => server === null || id === server)
-        .flatMap((id) => lock.servers[id]!.tools)
+        .flatMap((id) => pinnedTools(lock.servers[id]!))
         .filter((tool) => toolMatches(tool, needle))
         .sort((a, b) => a.serverId.localeCompare(b.serverId) || a.name.localeCompare(b.name))
     : [];

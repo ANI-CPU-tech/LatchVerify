@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { confirm, isCancel, select } from "@clack/prompts";
 import pc from "picocolors";
 import { diffHashes } from "../analyze/differ.js";
-import type { LockFile, PendingChange } from "../schema/index.js";
+import { SERVER_TEXT, onlyHidesText, type LockFile, type PendingChange } from "../schema/index.js";
 import { appendEvent } from "../store/events.js";
 import { applyApproval, findRecord, readLockfile, writeLockfile } from "../store/lockfile.js";
 import { dequeue, readPending, reviewOrder, updatePending } from "../store/pending.js";
@@ -134,7 +134,7 @@ export async function runReview(options: ReviewOptions): Promise<number> {
         say(`  ${pc.green("✔")} approved: latch.lock now pins this definition`);
         tally.approved++;
       } else {
-        say(`  ${pc.green("✔")} rejected: the tool stays blocked`);
+        say(`  ${pc.green("✔")} rejected: ${change.toolName === SERVER_TEXT ? "the model will not see this text" : "the tool stays blocked"}`);
         tally.rejected++;
       }
     } catch (error) {
@@ -264,8 +264,8 @@ async function logEvent(stateDir: string, event: Parameters<typeof appendEvent>[
 
 const TIER_LABEL = ["auto-passed", "auto-passed", "blocked for review", "hard block"] as const;
 
-/** Characters of the served description shown on a card; the review UI shows all of it. */
-const MAX_CARD_DESCRIPTION = 600;
+/** Characters of the served text shown on a card; the review UI shows all of it. */
+const MAX_CARD_DESCRIPTION = 4_000;
 
 /**
  * One change as a card: tier and what the proxy does about it, the tool, what changed in its
@@ -275,7 +275,7 @@ const MAX_CARD_DESCRIPTION = 600;
 export function renderChange(change: PendingChange, lock: LockFile): string {
   const colour = change.tier === 3 ? pc.red : change.tier === 2 ? pc.yellow : pc.green;
   // A new tool is blocked whatever its tier.
-  const label = change.before === null && change.tier < 2 ? "blocked until approved" : TIER_LABEL[change.tier];
+  const label = onlyHidesText(change) ? "text hidden until approved" : change.before === null && change.tier < 2 ? "blocked until approved" : TIER_LABEL[change.tier];
   const lines = [
     `${colour(`tier ${change.tier} · ${label}`)}  ${pc.bold(printable(`${change.serverId}/${change.toolName}`))}  ${pc.dim(change.id)}`,
     `  detected  ${change.detectedAt}`,
@@ -283,10 +283,11 @@ export function renderChange(change: PendingChange, lock: LockFile): string {
   ];
   if (change.description !== undefined) {
     const shown = [...change.description];
-    const text = shown.length > MAX_CARD_DESCRIPTION ? `${shown.slice(0, MAX_CARD_DESCRIPTION).join("")}…` : change.description;
-    lines.push(`  serves    ${pc.dim('"')}${printable(text)}${pc.dim('"')}`);
+    const text = shown.length > MAX_CARD_DESCRIPTION ? `${shown.slice(0, MAX_CARD_DESCRIPTION).join("")}… [${shown.length - MAX_CARD_DESCRIPTION} more characters: read them in the LatchVerify app before approving]` : change.description;
+    // Escaped line by line, so that the text reads as it was written.
+    lines.push(`  serves    ${pc.dim('"')}${text.split("\n").map(printable).join("\n             ")}${pc.dim('"')}`);
   }
-  if (findRecord(lock, change.serverId, change.toolName)?.hashes.composite === change.after.hashes.composite) {
+  if (!onlyHidesText(change) && findRecord(lock, change.serverId, change.toolName)?.hashes.composite === change.after.hashes.composite) {
     lines.push(pc.dim("  note      latch.lock already pins this definition; approving only clears it from the queue"));
   }
 
@@ -314,6 +315,8 @@ export function renderChange(change: PendingChange, lock: LockFile): string {
 
 /** "new tool", or which hashed segments differ from the pinned record. */
 function describeDefinitionChange(change: PendingChange): string {
+  if (change.toolName === SERVER_TEXT) return "what the server tells the model itself: instructions, prompts and resources";
+  if (onlyHidesText(change)) return "nothing; it works since its first run, but nobody has read its text yet";
   if (change.before === null) return "new tool, not in latch.lock";
   const segments = diffHashes(change.before.hashes, change.after.hashes);
   const changed = [segments.name ? "name" : "", segments.description ? "description" : "", segments.inputSchema ? "input schema" : "", segments.metadata ? "title or annotations" : ""].filter(

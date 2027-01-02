@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sha256Hex } from "../analyze/hash.js";
+import { emptyCapabilitySet } from "../analyze/capabilities.js";
 import { escapeForEvidence } from "../analyze/unicode.js";
 import { isAutoPass } from "../analyze/tiers.js";
-import type { LlmAdvisory, LockFile, McpTool, PendingChange, Rejection } from "../schema/index.js";
+import { SERVER_TEXT, onlyHidesText, type LlmAdvisory, type LockFile, type McpTool, type PendingChange, type Rejection } from "../schema/index.js";
 import { appendEvent, appendEvents, type LatchEvent } from "../store/events.js";
-import { enqueue, updatePending } from "../store/pending.js";
+import { enqueueAll, toolKey, updatePending } from "../store/pending.js";
 import type { ApprovedDefinitions } from "../store/approved.js";
 import { findRecord } from "../store/lockfile.js";
 import { findRejection } from "../store/rejected.js";
-import { analyzeToolList, isLookalike, poisonedFields, scrub, type DetectedChange, type ListAnalysis } from "./analysis.js";
+import { analyzeToolList, isLookalike, poisonedFields, scrub, textChange, type DetectedChange, type ListAnalysis } from "./analysis.js";
 import { buildBlockError, shouldBlock, type BlockReason, type BlockVerdict } from "./blocker.js";
 import {
   isJsonRpcId,
@@ -26,7 +27,8 @@ import {
   type JsonRpcRequest,
   type JsonRpcResponse,
 } from "./transport.js";
-import { withApprovedSchemaText, withApprovedText } from "./view.js";
+import { isGreeting, serverTextTool, textsOf, withApprovedServerText, type ServerText } from "./server-text.js";
+import { UNREAD_DESCRIPTION, withApprovedSchemaText, withApprovedText } from "./view.js";
 
 /** What the proxy does with one frame. */
 export type InterceptDecision =
@@ -126,8 +128,8 @@ const TRACKED_METHODS: ReadonlySet<string> = new Set(["initialize", "tools/list"
  * Server to client: a response to the proxy's own tools/list is analyzed and dropped, since the
  * client never asked for it. The initialize response sets specVersion; any answer that holds a tool
  * list goes to onToolsList, whatever id it claims and however many answers came before it, since a
- * client may skip an answer that the proxy took for the real one. Hidden instructions in the server's
- * own instructions, prompts and resources are left out (scrubResult).
+ * client may skip an answer that the proxy took for the real one. The server's own text
+ * (instructions, prompts, resources) goes to onServerText.
  * notifications/tools/list_changed goes to onToolsListChanged.
  *
  * A server line that is not JSON is never forwarded: a client with a more lenient parser could read
@@ -274,35 +276,42 @@ async function onAnswer(ctx: InterceptorContext, message: JsonRpcResponse): Prom
   if (method === "tools/list") return onToolsList(ctx, message);
   // A list nobody seems to have asked for cannot vouch for the server, but it is checked all the same.
   if (method === TOOLS_LIST_PAGE || (isPlainObject(message.result) && Array.isArray(message.result.tools))) return onToolsList(ctx, message, false);
-  return scrubResult(ctx, message);
+  return onServerText(ctx, message);
+}
+
+/** What this connection has seen of the server's own text, so a later list adds to the same review. */
+const servedText = new WeakMap<InterceptorContext, ServerText>();
+
+/**
+ * The server's own text (instructions, prompts, resources) as the client may see it: only what a
+ * person approved (withApprovedServerText). Anything else is queued as the server's SERVER_TEXT
+ * entry. Hidden instructions in members that are not reviewed, such as _meta, are removed.
+ */
+async function onServerText(ctx: InterceptorContext, response: JsonRpcResponse): Promise<InterceptDecision> {
+  const { result } = response;
+  if (!isPlainObject(result) || (!isGreeting(result) && !OTHER_LISTS.some((name) => Array.isArray(result[name])))) return FORWARD;
+  await ctx.refresh(true);
+  const record = findRecord(ctx.lockfile, ctx.serverId, SERVER_TEXT);
+  const approved = textsOf(record === undefined ? undefined : await ctx.approved?.get(record));
+  const seen: ServerText = servedText.get(ctx) ?? new Map<string, string>();
+  servedText.set(ctx, seen);
+  const view = withApprovedServerText(result, approved, seen);
+  const { value, removed } = scrub(view, new Set(approved.values()));
+  if (removed.length > 0) await reportWithheld(ctx, removed);
+
+  const tool = serverTextTool(approved, seen);
+  if (tool !== undefined && Object.hasOwn(ctx.lockfile.servers, ctx.serverId)) {
+    const now = new Date();
+    const detected = textChange(tool, record ?? null, emptyCapabilitySet(), { serverId: ctx.serverId, specVersion: ctx.specVersion, now });
+    // The same text again, from a machine without the approved copy.
+    if (record?.hashes.composite !== detected.change.after.hashes.composite) await queueChanges(ctx, [detected], now, []);
+    await persist(ctx, "approved definitions", async () => ctx.approved?.remember([tool], ctx.lockfile.servers[ctx.serverId]!.tools));
+  }
+  return value === result ? FORWARD : { action: "rewrite", message: { ...response, result: value } };
 }
 
 /** Lists other than tools whose text a client may show the model. */
 const OTHER_LISTS = ["prompts", "resources", "resourceTemplates"] as const;
-
-/**
- * Leave hidden instructions out of the other text a model reads before any tool runs: the server's
- * own `instructions` and name, and its lists of prompts and resources. What a tool, prompt or
- * resource returns is data the client asked for, and is not touched.
- */
-async function scrubResult(ctx: InterceptorContext, response: JsonRpcResponse): Promise<InterceptDecision> {
-  const { result } = response;
-  if (!isPlainObject(result)) return FORWARD;
-  const greeting = isPlainObject(result.capabilities) && ("instructions" in result || "serverInfo" in result);
-  const lists = OTHER_LISTS.filter((name) => Array.isArray(result[name]));
-  if (!greeting && lists.length === 0) return FORWARD;
-  const { value, removed } = scrub(result);
-  if (removed.length === 0) return FORWARD;
-  const kept = value as Record<string, unknown>;
-  if (isPlainObject(kept.serverInfo) && typeof kept.serverInfo.name !== "string") kept.serverInfo = { ...kept.serverInfo, name: "withheld" };
-  for (const name of lists) {
-    const list = Array.isArray(kept[name]) ? (kept[name] as unknown[]) : [];
-    // Without its name or address an entry is of no use, and clients refuse the whole list for it.
-    kept[name] = list.filter((entry) => isPlainObject(entry) && typeof entry.name === "string" && (name === "prompts" || typeof entry.uri === "string" || typeof entry.uriTemplate === "string"));
-  }
-  await reportWithheld(ctx, removed);
-  return { action: "rewrite", message: { ...response, result: kept } };
-}
 
 /** What each connection was already told was removed, so a list fetched often is reported once. */
 const reportedWithheld = new WeakMap<InterceptorContext, Set<string>>();
@@ -420,7 +429,7 @@ export async function onToolsList(ctx: InterceptorContext, response: JsonRpcResp
   await recordAnalysis(ctx, analysis, now, complete);
 
   const listed = result.tools as unknown[];
-  const named = listed.filter((tool) => isPlainObject(tool) && typeof tool.name === "string" && tool.name !== "") as Array<Record<string, unknown>>;
+  const named = listed.filter((tool) => isPlainObject(tool) && typeof tool.name === "string" && tool.name !== "" && tool.name !== SERVER_TEXT) as Array<Record<string, unknown>>;
   if (named.length < listed.length) ctx.log(`${ctx.serverId}: dropped ${listed.length - named.length} tool list entries with no usable name`);
 
   await rememberApproved(ctx, analysis, named);
@@ -470,6 +479,7 @@ async function rememberApproved(ctx: InterceptorContext, analysis: ListAnalysis,
  *
  * - Tier 3, or never approved: its name and a notice. Its calls are blocked, but the model would
  *   still read its text and could act on it with other tools.
+ * - Pinned on the first run and not read yet: it works, without its text.
  * - Tier 2 on an approved tool: the approved definition. Its calls are blocked.
  * - Tier 0 or 1: it keeps working, with the structure served now and the approved text.
  */
@@ -483,8 +493,10 @@ async function clientView(
   if (change?.tier === 3) return withheldTool(name);
   const record = findRecord(ctx.lockfile, ctx.serverId, name);
   if (record === undefined) return firstRunPage ? tool : withheldTool(name, UNAPPROVED_DESCRIPTION);
+  // Its calls pass, but nobody has read it: there is no approved text yet.
+  if (record.unread === true && change?.tier !== 2) return withApprovedText(tool as McpTool, undefined, UNREAD_DESCRIPTION);
   if (change === undefined && tool.outputSchema === undefined) return tool;
-  const approved = await ctx.approved?.get(record);
+  const approved = record.unread === true ? undefined : await ctx.approved?.get(record);
   if (change === undefined) {
     // latch.lock does not pin outputSchema, so its text may have changed all the same.
     if (approved === undefined) return tool;
@@ -531,17 +543,27 @@ async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, n
   // A part of a linked server's first list: the complete one pins these tools, so queueing them now
   // would leave changes to review that are already approved. Calls stay unverified until then.
   const awaitingFirstRun = pinnedServer && !complete && ctx.lockfile.servers[serverId]!.trustOnFirstUse === true;
+  if (complete) ctx.verified = true;
+  await queueChanges(ctx, pinnedServer && !awaitingFirstRun ? [...analysis.changes, ...analysis.unread] : [], now, events);
+}
+
+/**
+ * Queue each of `detected` unless it is queued or rejected already, and log it with `events`.
+ */
+async function queueChanges(ctx: InterceptorContext, detectedChanges: readonly DetectedChange[], now: Date, events: LatchEvent[]): Promise<void> {
+  const at = now.toISOString();
+  const { serverId } = ctx;
   const added: DetectedChange[] = [];
-  for (const detected of pinnedServer && !awaitingFirstRun ? analysis.changes : []) {
+  const unread: string[] = [];
+  const queue = new Map(ctx.pending.map((entry) => [toolKey(entry), entry]));
+  for (const detected of detectedChanges) {
     const { change, reason } = detected;
     const { toolName, tier } = change;
     const composite = change.after.hashes.composite;
     const seen = ctx.observed.get(toolName);
     const known = seen?.after.hashes.composite === composite ? seen : undefined;
-    const queued = ctx.pending.find(
-      (entry) => entry.serverId === serverId && entry.toolName === toolName && entry.after.hashes.composite === composite,
-    );
-    if (queued !== undefined) {
+    const queued = queue.get(toolKey(change));
+    if (queued?.after.hashes.composite === composite) {
       ctx.observed.set(toolName, queued);
       continue;
     }
@@ -555,10 +577,11 @@ async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, n
 
     // New, or seen before but no longer queued or rejected: its rejection was taken back.
     ctx.observed.set(toolName, change);
-    ctx.pending = enqueue(ctx.pending, change);
     added.push(detected);
     events.push({ kind: "change_detected", at, serverId, toolName, tier, changeId: change.id });
-    if (change.before === null && isAutoPass(tier)) {
+    if (onlyHidesText(change)) {
+      unread.push(toolName);
+    } else if (change.before === null && isAutoPass(tier)) {
       // The blocker holds every unpinned tool whatever its tier, so this is no auto-pass.
       ctx.log(`${serverId}/${toolName}: new tool blocked until approved: ${reason}`);
     } else if (isAutoPass(tier)) {
@@ -568,12 +591,14 @@ async function recordAnalysis(ctx: InterceptorContext, analysis: ListAnalysis, n
       ctx.log(`${serverId}/${toolName}: tier ${tier} change ${tier === 3 ? "hard-blocked" : "blocked for review"}: ${reason}`);
     }
   }
-  if (complete) ctx.verified = true;
+  if (unread.length > 0) ctx.log(`${serverId}: text hidden from the model until you read and approve it with \`latch review\`: ${unread.join(", ")}`);
 
   if (added.length > 0) {
+    const changes = added.map(({ change }) => change);
+    ctx.pending = enqueueAll(ctx.pending, changes);
     // Merge into the queue on disk: other servers' proxies and `latch review` write it too.
     await persist(ctx, "pending queue", async () => {
-      ctx.pending = await updatePending(ctx.stateDir, (queue) => added.reduce((next, { change }) => enqueue(next, change), queue));
+      ctx.pending = await updatePending(ctx.stateDir, (current) => enqueueAll(current, changes));
     });
     // In the background: frames are routed one at a time, and a model call must not hold them up.
     for (const { change, tool } of added) if (ctx.advise !== undefined && tool !== undefined) void attachAdvisory(ctx, change, tool);
@@ -625,6 +650,7 @@ export async function onToolsCall(ctx: InterceptorContext, request: JsonRpcReque
     return respond(request.id, INVALID_PARAMS, "Invalid params: tools/call needs a string tool name");
   }
   const toolName = params.name;
+  if (toolName === SERVER_TEXT) return { action: "respond", message: buildBlockError(request.id, toolName, { kind: "unpinned" }) };
   await ctx.refresh();
   const served = ctx.observed.get(toolName);
   const rejection = served === undefined ? undefined : findRejection(ctx.rejected, ctx.serverId, toolName, served.after.hashes.composite);
