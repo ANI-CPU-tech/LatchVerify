@@ -3,11 +3,11 @@ import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { SUPPORTED_CLIENTS, clientLocations, type ProxyLaunch } from "../config/clients.js";
 import type { Logger } from "../log.js";
-import { LatchEventSchema, type LatchEvent, type PendingChange, type Settings } from "../schema/index.js";
+import { LatchEventSchema, onlyHidesText, type LatchEvent, type PendingChange, type Settings } from "../schema/index.js";
 import { EVENTS_FILE } from "../store/events.js";
 import { PENDING_FILE, readPending } from "../store/pending.js";
 import { readSettings } from "../store/settings.js";
-import { blocksCalls, callsBlocked, changeQueued, clientFound, lockAlert, pendingSummary, serversLinked, type Notifier } from "./notify.js";
+import { blocksCalls, callsBlocked, changeQueued, clientFound, lockAlert, pendingSummary, serversLinked, textWaiting, type Notifier } from "./notify.js";
 import { syncClients, type SyncResult } from "./sync.js";
 
 export interface WatchOptions {
@@ -240,6 +240,9 @@ export async function startWatcher(options: WatchOptions): Promise<Watcher> {
     const added = queue.filter((change) => !known.has(change.id));
     known = new Set(queue.map((change) => change.id));
     for (const change of added.filter(blocksCalls)) await notify("change queued", changeQueued(change));
+    const texts = new Map<string, number>();
+    for (const change of added.filter(onlyHidesText)) texts.set(change.serverId, (texts.get(change.serverId) ?? 0) + 1);
+    for (const [serverId, count] of texts) await notify("text waiting", textWaiting(serverId, count));
   };
 
   // --- blocked calls ---

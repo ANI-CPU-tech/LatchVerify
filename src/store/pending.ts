@@ -101,11 +101,18 @@ export async function updatePending(
  * unique, so dequeue removes exactly one change). Pure: returns a new array.
  */
 export function enqueue(queue: readonly PendingChange[], change: PendingChange): PendingChange[] {
-  const kept = queue.filter(
-    (entry) => entry.id !== change.id && (entry.serverId !== change.serverId || entry.toolName !== change.toolName),
-  );
-  return [...kept, change];
+  return enqueueAll(queue, [change]);
 }
+
+/** enqueue for each of `changes`, which are for different tools, in one pass over the queue. Pure. */
+export function enqueueAll(queue: readonly PendingChange[], changes: readonly PendingChange[]): PendingChange[] {
+  const ids = new Set(changes.map((change) => change.id));
+  const tools = new Set(changes.map(toolKey));
+  return [...queue.filter((entry) => !ids.has(entry.id) && !tools.has(toolKey(entry))), ...changes];
+}
+
+/** One string per server and tool, whatever characters their names have. */
+export const toolKey = ({ serverId, toolName }: Pick<PendingChange, "serverId" | "toolName">): string => JSON.stringify([serverId, toolName]);
 
 /**
  * Review order: highest tier first, then oldest first. Use with a stable sort: changes detected

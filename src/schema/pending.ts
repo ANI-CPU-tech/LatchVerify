@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { FindingSchema } from "./capability.js";
-import { Sha256HexSchema, ToolRecordSchema } from "./tool.js";
+import { SERVER_TEXT, Sha256HexSchema, ToolRecordSchema } from "./tool.js";
 
 /**
  * Change tiers.
@@ -59,3 +59,11 @@ export const RejectionSchema = z.object({
   rejectedAt: z.iso.datetime(),
 });
 export type Rejection = z.infer<typeof RejectionSchema>;
+
+/**
+ * True when only the text waits for a person and no call is blocked by it: a server's own text, or a
+ * tool pinned on the first run whose text nobody has read.
+ */
+export function onlyHidesText(change: PendingChange): boolean {
+  return change.toolName === SERVER_TEXT || (change.before?.unread === true && change.before.hashes.composite === change.after.hashes.composite);
+}

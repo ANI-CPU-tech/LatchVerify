@@ -2,6 +2,7 @@ import type { Writable } from "node:stream";
 import pc from "picocolors";
 import { appRunning } from "../desktop/launch.js";
 import type { ClientsReport, LockFile, Settings, Tier } from "../schema/index.js";
+import { pinnedTools } from "../schema/tool.js";
 import { LockIntegrity, type IntegrityStatus } from "../store/integrity.js";
 import { emptyLockfile, parseLockfile, readLockfileText } from "../store/lockfile.js";
 import { readPending } from "../store/pending.js";
@@ -54,7 +55,7 @@ export async function collectStatus(options: StatusOptions): Promise<StatusRepor
   const settings = await readSettings(options.settingsPath ?? settingsPath());
   const report = await (options.clients ?? (await import("../ui/clients.js")).clientsReport)(lock ?? emptyLockfile(), settings);
   return {
-    lockfile: { path: options.lockfilePath, integrity, servers: servers.length, tools: servers.reduce((sum, server) => sum + server.tools.length, 0) },
+    lockfile: { path: options.lockfilePath, integrity, servers: servers.length, tools: servers.reduce((sum, server) => sum + pinnedTools(server).length, 0) },
     pending: { total: queue.length, byTier },
     rejected: (await readRejected(options.stateDir)).length,
     clients: report.clients.map((client) => ({

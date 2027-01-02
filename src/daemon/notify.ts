@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { printable } from "../commands/text.js";
 import type { ClientId } from "../config/client-ids.js";
 import { CLIENT_NAMES } from "../config/client-names.js";
+import { onlyHidesText } from "../schema/pending.js";
 import type { LatchEvent, PendingChange } from "../schema/index.js";
 
 /** One desktop notification. `critical` stays on screen until dismissed where the desktop allows it. */
@@ -35,7 +36,16 @@ const toolName = (serverId: string, tool: string) => `${serverId}/${tool}`;
 
 /** True when calls to the tool wait for this change's review: tier 2 and 3, and every new tool. Other changes auto-pass. */
 export function blocksCalls(change: PendingChange): boolean {
-  return change.tier >= 2 || change.before === null;
+  return !onlyHidesText(change) && (change.tier >= 2 || change.before === null);
+}
+
+/** The notification for text of server `serverId` that the model does not see until a person reads it (onlyHidesText). */
+export function textWaiting(serverId: string, count: number): DesktopNotification {
+  return {
+    title: clean(`Read what ${serverId} tells your AI`, MAX_TITLE),
+    body: clean(`It works, but ${count === 1 ? "1 text is" : `${count} texts are`} hidden from the model until you read and approve ${count === 1 ? "it" : "them"} in LatchVerify.`, MAX_BODY),
+    urgency: "normal",
+  };
 }
 
 /** What a pending change does to its tool, in a few words. */
@@ -115,7 +125,7 @@ export function callsBlocked(event: Extract<LatchEvent, { kind: "call_blocked" }
 /** The notification for servers just linked: added to a connected client, so now behind the proxy. */
 export function serversLinked(serverIds: readonly string[]): DesktopNotification {
   const title = serverIds.length === 1 ? `LatchVerify linked ${serverIds[0]}` : `LatchVerify linked ${serverIds.length} new servers`;
-  const body = `${serverIds.length === 1 ? "A new server" : serverIds.join(", ")} now runs behind the proxy. On its first run its tools are pinned, and any with exec or credential access wait for your review.`;
+  const body = `${serverIds.length === 1 ? "A new server" : serverIds.join(", ")} now runs behind the proxy. On its first run its tools are pinned, and any with exec or credential access wait for your review. The model sees their descriptions once you approve them.`;
   return { title: clean(title, MAX_TITLE), body: clean(body, MAX_BODY), urgency: "normal" };
 }
 

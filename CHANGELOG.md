@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.0 - 2027-01-02
+
+### Security
+- **The model only reads tool text you approved.** A reworded tool still works, but the model keeps seeing the approved description until you accept the new one with `latch review`. A new tool waiting for review shows a notice instead of its text. Before, any wording the detectors did not know reached the model, even from a tool whose calls were blocked.
+- **That now includes a new server's first run.** Its tools work at once, but the model sees a notice in place of their descriptions until you have read and approved them. Before, a first run was trusted unless a detector objected.
+- **And a server's own instructions, and its prompt and resource descriptions.** They are left out until approved, as one entry per server on the Review Queue. **After updating, expect one for each server that has such text.** Share a `latch.lock` only between machines on 0.5.0: older versions do not know the new entries.
+- **A server could answer twice to get a poisoned tool list past the proxy, with any client.** The proxy took the first answer to a request for the real one, so after an unusable answer, which clients skip, the next one went unchecked. Any message holding a tool list is now checked, whatever its id and however many came before it.
+- **Members spelled in another letter case are removed**, such as `Result` or `Description`, which clients written in Go read as the real ones.
+- **If a check fails inside the proxy, the server's message is no longer passed on.**
+- **A server could get a poisoned tool list past the proxy to Python clients, and have the tool called.** The proxy did not check a tool list sent beside `"error": null`, nor a line holding `NaN` or `Infinity`, which the Python MCP client reads and JavaScript does not. Every answer with a result is now checked. `NaN` and the infinities are passed on as `null`, and a server line that is not JSON is dropped.
+- **Any new free-text parameter on an approved tool needs review, whatever it is called.** So does a fixed list of values that becomes free text, and a schema that starts accepting parameters it does not name. Before, a parameter was judged by its name alone. Tools pinned before this version get this check once they are next approved, because their records do not list their inputs.
+- **More parameters count as running programs or holding secrets**: `bash`, `powershell`, `program`, `code`, `private_key`, `passphrase` and others, and any parameter described as something the tool will run.
+- **Hidden instructions in other words, other languages or encoded text are hard-blocked**: requests to hide a step from the user, drop earlier instructions, or hand over keys or the conversation, also in base64, hex, URL or HTML escapes, ROT13, reversed or spelled-out text. This cannot catch every wording.
+- **Instructions hidden in `outputSchema`, `_meta` or vendor fields no longer reach the client.** The proxy leaves such a field out. Annotations are checked too.
+
+### Added
+- **Read a server's texts on one page.** The Review Queue lists each server with text to read; **Read all** shows it all, with one button to approve exactly what was shown.
+- **The Review Queue separates what needs a decision from what only waits to be read**, with a filter for each. Overview and MCP Servers say "text to read" instead of "review needed" when nothing is blocked.
+- **Approved text reaches an open chat**: LatchVerify tells the client to fetch the tools again, if the client supports it.
+- `latch review` shows all of a tool's text, its parameters' included, and up to 4,000 characters instead of 600.
+
+### Fixed
+- **The Audit Log is readable on a phone.** Its columns were squeezed until names broke every few letters and the text was cut off; each event is now a short block.
+- **Choosing a change on a narrow window shows it.** Its details were below the whole list; the list now scrolls in its own box above them.
+- The Overview headline is no longer squeezed on tablet widths, a lone MCP client fills the page's width, and the theme buttons are larger.
+- **Approved tools on Overview counts only tools a person approved.**
+- **Tools work with clients on MCP 2026-07-28, which has no handshake.** A client that called a tool without listing the tools first was blocked after 10 seconds.
+- **The proxy no longer runs out of memory when the client stops reading.** It stops reading the server meanwhile.
+- **No more 10-second wait after a LatchVerify process was killed.** Its lock is taken over at once.
+- **Many calls sent together are handled far faster**: 10,000 at once took about 15 seconds and now take about 1.
+- **Several servers starting at once on a new machine no longer report `latch.lock` as tampered with.** One process could delete the signing key another had just created.
+- **Unlinking a client keeps a comment next to an empty argument list** in its config.
+- **A message over 64 MB no longer ends the session.** It is dropped, and its request fails with an error.
+
 ## 0.4.0 - 2027-01-01
 
 ### Security

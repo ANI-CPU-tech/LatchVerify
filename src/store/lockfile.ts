@@ -321,7 +321,8 @@ export function launchesAs(server: ServerEntry, command: string, args: readonly 
  * tier-3 tool (hidden instructions, invisible or bidi text, a reference to another server, or exec
  * or credential access) is left out, for the proxy to queue for review: the same rule such a
  * tool would meet if it appeared later, so a new server gets no more trust than a pinned one. A
- * critical finding holds a tool back whatever its tier. Pure; a server that is not marked
+ * critical finding holds a tool back whatever its tier. A pinned tool is marked `unread`: its calls
+ * pass, but the model does not see its text until a person approves it. Pure; a server that is not marked
  * trustOnFirstUse is returned unchanged with nothing pinned.
  */
 export function pinFirstRun(
@@ -346,7 +347,10 @@ export function pinFirstRun(
     pinned.push(change.toolName);
   }
   const { trustOnFirstUse: _done, ...linked } = next.servers[serverId]!;
-  return { lock: validApproved({ ...next, generatedAt: now.toISOString(), servers: { ...next.servers, [serverId]: linked } }), pinned, held };
+  // Pinned so the server works at once; its text waits for a person (proxy/interceptor.ts clientView).
+  const fresh = new Set(pinned);
+  const tools = linked.tools.map((tool): ToolRecord => (fresh.has(tool.name) ? { ...tool, unread: true } : tool));
+  return { lock: validApproved({ ...next, generatedAt: now.toISOString(), servers: { ...next.servers, [serverId]: { ...linked, tools } } }), pinned, held };
 }
 
 /** `lock` without the server `serverId` and its pins; the same object when it has none. Pure. */

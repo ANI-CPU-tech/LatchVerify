@@ -107,8 +107,8 @@ export function Audit({ query = {} }: { query?: Query }) {
             </EmptyState>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-muted/60 text-xs text-muted-foreground">
+              <table className="w-full text-left text-sm max-sm:block">
+                <thead className="max-sm:sr-only bg-muted/60 text-xs text-muted-foreground">
                   <tr>
                     <th scope="col" className="px-4 py-2 font-medium">
                       When
@@ -124,7 +124,7 @@ export function Audit({ query = {} }: { query?: Query }) {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y">
+                <tbody className="divide-y max-sm:block">
                   {filtered.slice(0, shown).map((event, i) => {
                     const text = describeEvent(event);
                     const day = dayLabel(event.at);
@@ -132,23 +132,23 @@ export function Audit({ query = {} }: { query?: Query }) {
                     return (
                       <Fragment key={`${event.at}-${i}`}>
                       {(!before || dayLabel(before.at) !== day) && (
-                        <tr className="bg-muted/40">
-                          <th scope="colgroup" colSpan={4} className="px-4 py-1.5 font-display text-xs font-bold">
+                        <tr className="bg-muted/40 max-sm:block">
+                          <th scope="colgroup" colSpan={4} className="max-sm:block px-4 py-1.5 font-display text-xs font-bold">
                             {day}
                           </th>
                         </tr>
                       )}
-                      <tr className="align-baseline transition-colors hover:bg-muted/40">
-                        <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground">
+                      <tr className="align-baseline transition-colors hover:bg-muted/40 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-between max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3">
+                        <td className="whitespace-nowrap px-4 py-2 text-xs text-muted-foreground max-sm:order-2 max-sm:p-0">
                           <time dateTime={event.at} title={dateTime(event.at)}>
                             {relativeTime(event.at)}
                           </time>
                         </td>
-                        <td className="px-4 py-2">
+                        <td className="px-4 py-2 max-sm:order-1 max-sm:p-0 sm:whitespace-nowrap">
                           <Badge tone={text.tone}>{text.title}</Badge>
                         </td>
-                        <td className="break-all px-4 py-2 font-mono text-xs">{text.subject}</td>
-                        <td className="px-4 py-2 text-xs">{text.detail}</td>
+                        <td className="px-4 py-2 font-mono text-xs [overflow-wrap:anywhere] max-sm:order-3 max-sm:w-full max-sm:p-0">{text.subject}</td>
+                        <td className="px-4 py-2 text-xs max-sm:order-4 max-sm:w-full max-sm:p-0 max-sm:text-muted-foreground">{text.detail}</td>
                       </tr>
                       </Fragment>
                     );

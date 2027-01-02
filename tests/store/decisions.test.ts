@@ -48,6 +48,14 @@ describe("approveLowRisk", () => {
     expect(findRecord(lock, "weather", "get_forecast")?.approvedBy).toBe("dev@example.com");
   });
 
+  it("approves only the changes named, so text queued meanwhile is not approved unread", async () => {
+    const [forecast, readConfig] = rugPull();
+    await writePending(dir, [{ ...forecast!, tier: 0 as const }, { ...readConfig!, tier: 0 as const }]);
+    const { approved } = await approveLowRisk({ lockfilePath, stateDir: dir, reviewer: "dev@example.com", now, ids: new Set([forecast!.id]) });
+    expect(approved.map((c) => c.id)).toEqual([forecast!.id]);
+    expect((await readPending(dir)).map((c) => c.id)).toEqual([readConfig!.id]);
+  });
+
   it("leaves a change it cannot record queued", async () => {
     const orphan = { ...rugPull()[0]!, tier: 0 as const, serverId: "gone" };
     orphan.after = { ...orphan.after, serverId: "gone" } as PendingChange["after"];

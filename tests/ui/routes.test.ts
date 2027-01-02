@@ -161,6 +161,9 @@ describe("unknown routes", () => {
 const post = async (path: string, app = createRoutes(deps)): Promise<Response> =>
   app.request(path, { method: "POST", headers: { [CLIENT_HEADER]: "review-ui" } });
 
+const postIds = async (ids: string[]): Promise<Response> =>
+  createRoutes(deps).request("/api/pending/approve-safe", { method: "POST", headers: { [CLIENT_HEADER]: "review-ui", "content-type": "application/json" }, body: JSON.stringify({ ids }) });
+
 describe("createRoutes", () => {
   it("requires a reviewer, since approvals record who made them", () => {
     expect(() => createRoutes({ ...deps, reviewer: "  " })).toThrow(TypeError);
@@ -431,7 +434,11 @@ describe("POST /api/pending/approve-safe", () => {
       await pendingChange("chg_a", "get_forecast", 0, "2026-10-23T09:00:00.000Z"),
       await pendingChange("chg_b", "get_alerts", 2, "2026-10-23T09:05:00.000Z"),
     ]);
-    const response = await post("/api/pending/approve-safe");
+    // Nothing was shown to anyone: nothing is approved.
+    expect((await post("/api/pending/approve-safe")).status).toBe(400);
+    expect(await json(await postIds([]))).toEqual({ approved: 0, skipped: 0 });
+    // chg_b is named, but its tier needs its own decision.
+    const response = await postIds(["chg_a", "chg_b"]);
     expect(response.status).toBe(200);
     expect(await json(response)).toEqual({ approved: 1, skipped: 0 });
     expect((await readPending(deps.stateDir)).map((c) => c.id)).toEqual(["chg_b"]);

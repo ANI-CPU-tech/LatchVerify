@@ -21,6 +21,7 @@ import {
   type ProxyLaunch,
 } from "../config/clients.js";
 import type { LockFile } from "../schema/index.js";
+import { pinnedTools } from "../schema/tool.js";
 import { programName } from "../analyze/hash.js";
 import { launchesAs, linkServer, mergeServers, readLockfile, serializeLockfile, writeLockfile } from "../store/lockfile.js";
 import { withStateLock } from "../store/pending.js";
@@ -219,7 +220,7 @@ export async function runInit(options: InitOptions): Promise<number> {
     const existing = Object.hasOwn(next.servers, server.serverId) ? next.servers[server.serverId]! : undefined;
     if (existing !== undefined) {
       if (launchesAs(existing, server.command, server.args)) {
-        say(`${pc.green("✔")} ${id}: already in latch.lock (${plural(existing.tools.length, "tool")}); changes go through \`latch review\``);
+        say(`${pc.green("✔")} ${id}: already in latch.lock (${plural(pinnedTools(existing).length, "tool")}); changes go through \`latch review\``);
         ready.push(server);
       } else {
         say(pc.red(`✖ ${id}: the client starts it differently than latch.lock pinned it (${printable(existing.program)}, client: ${printable(programName(server.command))}); left unchanged`));

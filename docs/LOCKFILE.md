@@ -32,6 +32,7 @@ Schema: `src/schema/lockfile.ts` and `src/schema/tool.ts`. Full example:
           "capabilities": { /* CapabilitySet, see CAPABILITIES.md */ },
           "approvedBy": "alice@example.com",
           "approvedAt": "2026-10-20T14:02:11.000Z",
+          // "unread": true,               // pinned on a first run: callable, its text hidden until approved
           "specVersion": "2025-06-18",     // MCP revision negotiated at capture time
           "advisory": { /* optional cached LLM pass: contentHash, model, findings */ }
         }
@@ -41,6 +42,11 @@ Schema: `src/schema/lockfile.ts` and `src/schema/tool.ts`. Full example:
 }
 ```
 
+A tool named `(server text)` stands for the server's own text: its instructions and its prompt and
+resource descriptions. It is never callable. LatchVerify before 0.5.0 knows neither that entry nor
+`unread`: it drops the mark when it writes the file, and its `latch verify` reports the entry as a
+removed tool, so update every machine that shares a `latch.lock`.
+
 The schema rejects:
 
 - a hash that is not 64 lowercase hex characters;
@@ -49,7 +55,8 @@ The schema rejects:
 - two tools with the same name in one server.
 
 Approved records store **hashes and capabilities, not the raw definitions**. The
-lockfile stays small, and its diff is about what matters. When a change is queued
+lockfile stays small, and its diff is about what matters. Each machine keeps the text of approved
+definitions itself (`store/approved.ts`), checked against these hashes. When a change is queued
 the proxy has the live definition in hand, and the review API attaches its text to
 the pending change so the UI can show a description diff (`ReviewItem` in
 `web/src/lib/api.ts`).
@@ -114,7 +121,8 @@ revert, branch protection and CODEOWNERS (for example, require the security team
 
 Tier 0 and tier 1 changes do not block. The proxy logs them, and `latch review`
 offers to fold them into the lockfile so hashes stay current; `latch review --approve-safe`
-folds them all in at once. Skipping that is safe, because they keep auto-passing.
+folds them all in at once. Skipping that blocks nothing, but the model keeps seeing the text approved
+last, or none for a tool nobody has read yet.
 
 A server you no longer use can be dropped with `latch forget <server>`: it leaves `latch.lock`
 with its pending changes and rejections, and the diff shows up in git like any approval.

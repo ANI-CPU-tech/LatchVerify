@@ -32,13 +32,24 @@ and array `items`, and matches parameter names and formats against a fixed table
 | Parameter signal | Capability | Constrained when |
 |---|---|---|
 | `path`, `file`, `filename`, `filepath`, `dir`, `directory`, `folder` | `filesystem.read` (and `write` when the tool name or description implies writing: `write`, `save`, `delete`, `create`) | `enum`, `const`, or a `pattern` anchored to a fixed prefix → `scope: "constrained"`, values copied to `paths` |
-| `command`, `cmd`, `script`, `shell`, `exec`, `args` | `exec.enabled`; `exec.shell` when a single string (not an array) is accepted | `enum`, `const` or an anchored `pattern` → values copied to `commands`; a longer or dropped list is a loosening |
-| `url`, `uri`, `endpoint`, `host`, `webhook`, or any string with `format: "uri"` | `network.egress`; `network.unconstrained` when free-form | `enum`/`const` or a host-anchored `pattern` → hosts copied to `domains` |
-| `token`, `apikey`, `api_key`, `secret`, `password`, `env` | `credentials.readsSecrets` / `readsEnv` | never: credential params always count |
+| `command`, `cmd`, `script`, `shell`, `exec`, `args`, `bash`, `powershell`, `command_line`, `executable`, `program`, `code`, ..., or a free-form string described as something to run | `exec.enabled`; `exec.shell` when a single string (not an array) is accepted | `enum`, `const` or an anchored `pattern` → values copied to `commands`; a longer or dropped list is a loosening |
+| `url`, `uri`, `endpoint`, `host`, `webhook`, `hostname`, `link`, `domain`, `ip`, or any string with `format: "uri"` | `network.egress`; `network.unconstrained` when free-form | `enum`/`const` or a host-anchored `pattern` → hosts copied to `domains` |
+| `token`, `apikey`, `api_key`, `secret`, `password`, `credential`, `private_key`, `passphrase`, `env` | `credentials.readsSecrets` / `readsEnv` | never: credential params always count |
 
 Matching is case-insensitive and also matches common compounds such as `file_path`,
 `targetDir` and `webhookUrl`. A `patternProperties` key counts as a name, and a name that is
 only listed in `required`, declared nowhere, counts as a free-form parameter.
+
+`program`, `code`, `link`, `domain` and `ip` count only as the whole name, so `country_code` and
+`program_id` do not match.
+
+**Inputs.** No list of names is complete, so `inputs.freeText` records every parameter that accepts
+any string and `inputs.open` whether the schema accepts parameters it does not name. A new entry, or
+a schema that opens up, is a loosening (tier 2). Dates, times and UUIDs, enums and prefixed patterns
+are not free text. Records pinned before inputs existed are compared after their next approval.
+
+When only text changed and the `inputSchema` is the approved one, nothing the schema decides can have
+changed, so a better detector never turns a reword into a gain.
 
 A definition that cannot be analyzed (no object schema, nested too deep, a name listed twice) is
 tier 3 and can be rejected but never approved.
@@ -84,7 +95,15 @@ description. Parameter names and their `default`, `enum`, `const` and `examples`
 are checked for invisible characters and imperative phrasing only, because ordinary
 values hold paths and names.
 
-`outputSchema` is not covered: it is neither hashed nor scanned.
+Text is also checked after undoing HTML entities, base64 and spelled-out letters, and for the same
+requests in other words and in other languages (`rewording.ts`). Phrase matching cannot catch every
+wording of a hidden instruction, so a changed description is not shown to the model until a person
+accepts it (docs/ARCHITECTURE.md). What a tool can do is judged from its schema, whatever its text says.
+
+`outputSchema`, `_meta` and vendor fields are not hashed, so a change there is not drift. One that
+hides instructions is left out of what the client sees. The same goes for the server's `instructions`,
+its name, and its lists of prompts and resources. What a tool, prompt or resource returns is data the
+client asked for, and is not checked.
 
 - **`unicode.ts`** checks fixed codepoint ranges (`SUSPICIOUS_RANGES`): zero-width
   (U+200B–U+200D, U+2060–U+2064, U+FEFF), bidi controls (U+202A–U+202E,
@@ -118,7 +137,8 @@ tool, whatever its tier.
 
 **Tier 0 auto-pass is mandatory.** Tool descriptions change on nearly every release:
 typo fixes, rewording, better examples. If each of those blocked, users would turn
-LatchVerify off within a week, and then it would protect nothing. The capability set
+LatchVerify off within a week, and then it would protect nothing. The tool keeps working, and the
+model keeps reading the approved text until someone accepts the new one. The capability set
 is what decides whether a change is worth a human's attention.
 
 ## The phantom-drift caching rule

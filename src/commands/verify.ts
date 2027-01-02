@@ -6,6 +6,7 @@ import pc from "picocolors";
 import { analyzeToolList } from "../proxy/analysis.js";
 import { captureTools } from "../proxy/capture.js";
 import type { CapabilityDelta, Finding, LockFile, ServerEntry, Tier } from "../schema/index.js";
+import { pinnedTools } from "../schema/tool.js";
 import { detectClients, readServersFile, unwrapProxy, type ClientServerEntry } from "../config/clients.js";
 import { launchesAs, readLockfile } from "../store/lockfile.js";
 import { plural, printable } from "./text.js";
@@ -204,7 +205,7 @@ async function verifyServer(
     findings: change.findings,
   }));
   const listed = new Set([...analysis.unchanged, ...changed.map((tool) => tool.name)]);
-  const removed: ToolReport[] = server.tools.filter((tool) => !listed.has(tool.name)).map((tool) => ({ name: tool.name, status: "removed" }));
+  const removed: ToolReport[] = pinnedTools(server).filter((tool) => !listed.has(tool.name)).map((tool) => ({ name: tool.name, status: "removed" }));
   const unchanged: ToolReport[] = analysis.unchanged.map((name) => ({ name, status: "unchanged" }));
 
   const status: VerifyStatus = changed.some((tool) => tool.tier === 3)

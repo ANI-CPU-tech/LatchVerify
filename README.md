@@ -49,11 +49,20 @@ and diffs **capabilities, not text**:
 |---|---|---|
 | Description reworded, capabilities identical | 0 | auto-pass, logged |
 | Capability narrowed or constraint added | 1 | auto-pass, logged |
-| New capability, or constraint loosened | 2 | blocked, queued for review |
+| New capability or free-text input, or constraint loosened | 2 | blocked, queued for review |
 | Hidden instruction, Unicode obfuscation, cross-server reference, exec/credential gain | 3 | hard block, alert |
 
 A reworded description is noise. A tool that gained unconstrained filesystem read
 is signal.
+
+The model reads only tool text you approved. When a tool is reworded it keeps working, and the model
+keeps seeing the approved description until you accept the new one with `latch review`. A hidden
+instruction added later does not get through, however it is worded.
+
+The same goes for a new server. Its tools work at once, but the model sees "waiting for review" in
+place of their descriptions, and nothing of the server's own instructions and prompt descriptions,
+until you have read them: **Read all** on the Review Queue shows a server's texts on one page, with
+one button to approve them.
 
 ## How it works
 

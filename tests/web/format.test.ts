@@ -1,12 +1,16 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { LockFileSchema, type ClientServerState, type LatchEvent, type PendingChange } from "../../src/schema/index.js";
+import { LockFileSchema, SERVER_TEXT, type ClientServerState, type LatchEvent, type PendingChange } from "../../src/schema/index.js";
 import { VERIFY_EXIT } from "../../src/commands/verify.js";
 import { VERIFY_EXIT_CODES } from "../../web/src/lib/ci.js";
 import {
   EVENT_KINDS,
   slowPollKey,
-  lowRiskChanges,
+  changeName,
+  inQueuePart,
+  overallStatus,
+  textParts,
+  textsToRead,
   filterEvents,
   toolMatches,
   visibleText,
@@ -56,7 +60,7 @@ describe("explainChange", () => {
   it("calls out a new tool and a text-only change", () => {
     expect(explainChange(sync).details[0]).toBe("This tool is new and was never approved.");
     expect(explainChange(alerts).headline).toBe("Its capabilities did not change.");
-    expect(explainChange(alerts).details.join(" ")).toContain("auto-passed");
+    expect(explainChange(alerts).details.join(" ")).toContain("Calls to it still work.");
   });
 
   it("says a new tool is blocked whatever its tier", () => {
@@ -123,6 +127,7 @@ describe("describeEvent", () => {
     { kind: "approved", at, serverId: "weather", toolName: "x", changeId: "c", approvedBy: "alice@example.com" },
     { kind: "rejected", at, serverId: "weather", toolName: "x", changeId: "c" },
     { kind: "lock_tampered", at, serverId: "weather", path: "/home/u/.config/latchverify/latch.lock" },
+    { kind: "text_withheld", at, serverId: "weather", where: "instructions" },
     { kind: "lock_unrecorded", at, serverId: "weather", path: "/home/u/project/latch.lock" },
     { kind: "unrejected", at, serverId: "weather", toolName: "x", changeId: "c", by: "alice@example.com" },
   ];
@@ -142,7 +147,7 @@ describe("describeEvent", () => {
       detail: expect.stringContaining("latch lock accept"),
       tone: "destructive",
     });
-    expect(describeEvent(events[9]!)).toMatchObject({ title: "Rejection taken back", detail: expect.stringContaining("By alice@example.com"), tone: "warning" });
+    expect(describeEvent(events[10]!)).toMatchObject({ title: "Rejection taken back", detail: expect.stringContaining("By alice@example.com"), tone: "warning" });
   });
 });
 
@@ -203,6 +208,9 @@ describe("serverSummaries", () => {
     expect(approvedToolCount(lock)).toBe(Object.values(lock.servers).reduce((n, s) => n + s.tools.length, 0));
     expect(lastApproval(lock)).toMatchObject({ tool: expect.stringContaining("weather / ") });
     expect(lastApproval({ ...lock, servers: {} })).toBeNull();
+    // Pinned on a first run is not approved.
+    const unread = { ...lock, servers: { weather: { ...lock.servers.weather!, tools: lock.servers.weather!.tools.map((tool) => ({ ...tool, unread: true as const })) } } };
+    expect([approvedToolCount(unread), lastApproval(unread)]).toEqual([0, null]);
   });
 });
 
@@ -290,7 +298,7 @@ describe("clients on the dashboard", () => {
     expect(clientServerStatus(server({ linked: false }), "unasked", undefined)).toMatchObject({ label: "Not protected", tone: "neutral" });
     expect(clientServerStatus(server({ linked: false }), "connected", undefined)).toMatchObject({ label: "Not linked", tone: "warning" });
     const [weather] = serverSummaries(lock, [alerts], []);
-    expect(clientServerStatus(server(), "connected", weather)).toEqual({ ...weather!.status, detail: "1 change waits for review." });
+    expect(clientServerStatus(server(), "connected", weather)).toEqual({ ...weather!.status, detail: "1 text for you to read. Calls work." });
   });
 
   it("finds the servers latch.lock knows that no client here starts", () => {
@@ -321,10 +329,33 @@ describe("slowPollKey", () => {
   });
 });
 
-describe("lowRiskChanges", () => {
-  it("keeps tier 0 and 1 changes only, in order", () => {
-    const changes = [{ id: "a", tier: 3 }, { id: "b", tier: 0 }, { id: "c", tier: 2 }, { id: "d", tier: 1 }];
-    expect(lowRiskChanges(changes).map((c) => c.id)).toEqual(["b", "d"]);
+describe("text to read", () => {
+  const before = { ...forecast.after, approvedAt: at, approvedBy: "first-run", unread: true as const };
+  const unread = (toolName: string, serverId = "notes", tier: 0 | 3 = 0): PendingChange => ({ ...forecast, id: `${serverId}/${toolName}`, serverId, toolName, tier, before: { ...before, hashes: forecast.after.hashes } });
+  const queue = [forecast, unread("add"), unread(SERVER_TEXT), unread("get", "weather"), unread("bad", "notes", 3)];
+
+  it("groups the texts by server, its own instructions first, and leaves out what needs a decision", () => {
+    expect(textsToRead(queue).map((group) => [group.serverId, group.changes.map(changeName)])).toEqual([
+      ["notes", ["The server's own instructions", "add"]],
+      ["weather", ["get"]],
+    ]);
+    expect(queue.filter((change) => inQueuePart(change, "blocked")).map((change) => change.toolName)).toEqual([forecast.toolName, "bad"]);
+    expect(queue.filter((change) => inQueuePart(change, "all"))).toHaveLength(5);
+  });
+
+  it("is the headline only when nothing is blocked", () => {
+    expect(overallStatus({ queue: [unread("add")], coverage: null, failed: false })).toMatchObject({ tone: "warning", title: "1 text to read" });
+    expect(overallStatus({ queue, coverage: null, failed: false }).title).toMatch(/high-risk/);
+  });
+
+  it("names where each text stands, and keeps brackets inside a text as text", () => {
+    expect(textParts("Saves a note.\n\n[draft] stays\nhere [x] too\n\n[parameters.a.description] What to save")).toEqual([
+      { place: null, text: "Saves a note." },
+      { place: "draft", text: "stays\nhere [x] too" },
+      { place: "parameters.a.description", text: "What to save" },
+    ]);
+    expect(textParts("[instructions]\nUse it well.")).toEqual([{ place: "instructions", text: "Use it well." }]);
+    expect(textParts("")).toEqual([]);
   });
 });
 

@@ -41,6 +41,12 @@
             "declared": {
               "readOnlyHint": true,
               "openWorldHint": true
+            },
+            "inputs": {
+              "freeText": [
+                "state"
+              ],
+              "open": false
             }
           },
           "approvedBy": "alice@example.com",
@@ -81,6 +87,10 @@
             "declared": {
               "readOnlyHint": true,
               "openWorldHint": true
+            },
+            "inputs": {
+              "freeText": [],
+              "open": false
             }
           },
           "approvedBy": "alice@example.com",

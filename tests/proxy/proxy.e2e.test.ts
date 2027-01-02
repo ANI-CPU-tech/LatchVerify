@@ -1,3 +1,4 @@
+import { UNREAD_DESCRIPTION } from "../../src/proxy/view.js";
 import { launchHash, programName } from "../../src/analyze/hash.js";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -5,13 +6,14 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WITHHELD_DESCRIPTION, startProxy, type ProxyOptions } from "../../src/proxy/index.js";
 import { readEvents } from "../../src/store/events.js";
 import { applyApproval, emptyLockfile, linkServer, readLockfile, serializeLockfile, writeLockfile } from "../../src/store/lockfile.js";
 import { runLockAccept } from "../../src/commands/lock.js";
+import { approveLowRisk } from "../../src/store/decisions.js";
 import { dequeue, readPending, writePending } from "../../src/store/pending.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -98,7 +100,32 @@ async function run(
 const evil = { args: ["--import", "tsx", join(root, "demo/evil-server.ts")] };
 const echo = { args: ["-e", echoServer(benignTools)] };
 
+/** Never answers tools/list, so its tools stay unverified. */
+const silent = { args: ["-e", echoServer(benignTools).replace("if (m.id === undefined)", 'if (m.id === undefined || m.method === "tools/list")')] };
+
 describe("startProxy", () => {
+  it("tells an open chat to fetch the tools again once their text is approved", async () => {
+    const lockfile = join(stateDir, "latch.lock");
+    await writeLockfile(lockfile, linkServer(emptyLockfile(), "weather", process.execPath, echo.args, new Date()));
+    const { messages } = await run(echo, [
+      request(1, "tools/list"),
+      (out) => waitFor(() => out().includes('"id":1')),
+      async () => {
+        const { approved } = await approveLowRisk({ lockfilePath: lockfile, stateDir, reviewer: "dev", now: new Date() });
+        expect(approved.length).toBeGreaterThan(0);
+      },
+      // The client says nothing meanwhile.
+      (out) => waitFor(() => out().includes("list_changed")),
+      request(3, "tools/list"),
+      (out) => waitFor(() => out().includes('"id":3')),
+    ], { lockfilePath: lockfile });
+    expect(messages.filter((m) => m.method === "notifications/tools/list_changed")).toHaveLength(1);
+    const text = (id: number) => JSON.stringify(messages.find((m) => m.id === id));
+    expect(text(1)).toContain(UNREAD_DESCRIPTION);
+    expect(text(3)).not.toContain(UNREAD_DESCRIPTION);
+    expect(text(3)).toContain((benignTools[0] as { description: string }).description);
+  });
+
   it("blocks the rug-pulled get_forecast after list_changed (task Verify)", async () => {
     const { code, messages } = await run(evil, [
       request(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } }),
@@ -148,13 +175,21 @@ describe("startProxy", () => {
     }
   });
 
-  it("stops a server that writes a line longer than maxLineBytes", async () => {
-    const flood = `process.stdout.write('{"jsonrpc":"2.0","method":"x","pad":"' + "a".repeat(4096)); setInterval(() => {}, 1000);`;
-    const { code } = await run({ args: ["-e", flood] }, [(out) => waitFor(() => stderr.join("").includes("longer than"))], {
-      maxLineBytes: 1024,
-    });
-    expect(code).toBe(128 + 15);
-    expect(stderr.join("")).toContain("[latch] warning: the server wrote a line longer than 1024 bytes; stopping it");
+  it("answers for a response or request longer than maxLineBytes, and goes on", async () => {
+    const big = `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const m = JSON.parse(line);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { pad: "a".repeat(m.params?.n ?? 0) } }) + "\\n");
+    });`;
+    const { messages, code } = await run(
+      { args: ["-e", big] },
+      [request(1, "x/get", { n: 5000 }), request(2, "x/put", { pad: "b".repeat(5000) }), request(3, "x/get", { n: 1 }), (out) => waitFor(() => out().includes('"id":3'))],
+      { maxLineBytes: 1024 },
+    );
+    expect(code).toBe(0);
+    expect(messages.find((m) => m.id === 1)).toMatchObject({ error: { code: -32603, message: expect.stringContaining("this response") } });
+    expect(messages.find((m) => m.id === 2)).toMatchObject({ error: { code: -32603, message: expect.stringContaining("this request") } });
+    expect(messages.find((m) => m.id === 3)).toMatchObject({ result: { pad: "a" } });
+    expect(stderr.join("")).toContain("dropped a line from the server that was longer than 1024 bytes");
   });
 
   it("sends SIGTERM to a server that keeps running after its input closed", async () => {
@@ -189,7 +224,7 @@ describe("startProxy", () => {
     expect(debug).toContain("[latch] debug: holding tools/call #1 until the server's tools are verified");
     expect(debug).toContain("[latch] debug: client->server tools/call #1: respond");
     stderr.length = 0;
-    await run(echo, [request(1, "tools/call", { name: "nope", arguments: {} }), (out) => waitFor(() => out().includes('"id":1'))], {
+    await run(silent, [request(1, "tools/call", { name: "nope", arguments: {} }), (out) => waitFor(() => out().includes('"id":1'))], {
       logLevel: "warn",
       holdTimeoutMs: 50,
     });
@@ -222,7 +257,7 @@ describe("startProxy", () => {
 
   it("holds calls made before any tool list, then blocks them as unverified on timeout, in order", async () => {
     const { messages } = await run(
-      echo,
+      silent,
       [
         request(1, "tools/call", { name: "get_alerts", arguments: {} }),
         request(2, "ping"),
@@ -239,6 +274,34 @@ describe("startProxy", () => {
     const calls = replies.filter((m) => m.id !== 2);
     expect(calls.map((m) => m.id)).toEqual([1, 3]);
     for (const call of calls) expect(call).toMatchObject({ error: { code: -32001, data: { reason: { kind: "unverified" } } } });
+  });
+
+  it("lists the tools itself for a client that calls one with no handshake and no list", async () => {
+    const { messages } = await run(echo, [alerts(1), (out) => waitFor(() => out().includes('"id":1'))]);
+    expect(messages.find((m) => m.id === 1)).toMatchObject({ result: { raw: expect.stringContaining("get_alerts") } });
+  });
+
+  it("stops reading a server whose client reads nothing, and does not wait for that client forever", async () => {
+    const total = 64;
+    const flood = `let n = 0;
+const go = () => { while (n < ${total}) { n++; if (!process.stdout.write('{"jsonrpc":"2.0","method":"x","pad":"' + "a".repeat(1 << 20) + '"}\\n')) return process.stdout.once("drain", go); } };
+go();
+process.stdin.resume().on("end", () => { process.stderr.write("sent " + n + " MB\\n"); process.exit(0); });`;
+    const input = new PassThrough();
+    const done = startProxy({
+      serverId: "weather",
+      command: process.execPath,
+      args: ["-e", flood],
+      lockfilePath: join(stateDir, "latch.lock"),
+      stateDir,
+      input,
+      output: new Writable({ write() {} }),
+      exitGraceMs: 200,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    input.end();
+    expect(await done).toBe(0);
+    expect(stderr.join("")).toContain("the client stopped reading");
   });
 
   it("passes the client's answer to a server request while a call is held", async () => {
@@ -472,7 +535,10 @@ describe("startProxy, first run of a server linked to be trusted on first use", 
       ["get_alerts", "first-run@example.com"],
       ["get_forecast", "first-run@example.com"],
     ]);
-    expect(await readPending(stateDir)).toEqual([]);
+    // They work at once, but the model sees their text only once a person has read it.
+    expect((await readPending(stateDir)).map((change) => [change.toolName, change.tier, change.before?.unread])).toEqual([["get_forecast", 0, true], ["get_alerts", 0, true]]);
+    const listed = (messages.find((m) => m.id === 1) as { result: { tools: Array<{ description: string }> } }).result.tools;
+    expect(listed.map((tool) => tool.description)).toEqual([UNREAD_DESCRIPTION, UNREAD_DESCRIPTION]);
     expect(stderr.join("")).toContain("weather: first run, so its tools were pinned (trust on first use): get_forecast, get_alerts");
   });
 
@@ -496,7 +562,7 @@ describe("startProxy, first run of a server linked to be trusted on first use", 
     const listed = (messages.find((m) => m.id === 1) as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
     expect(listed.find((tool) => tool.name === "run_command")!.description).toBe(WITHHELD_DESCRIPTION);
     expect((await readLockfile(linkedLock)).servers.weather!.tools.map((tool) => tool.name)).toEqual(["get_alerts", "get_forecast"]);
-    expect((await readPending(stateDir)).map((change) => [change.toolName, change.tier, change.before])).toEqual([["run_command", 3, null]]);
+    expect((await readPending(stateDir)).filter((change) => change.before?.unread !== true).map((change) => [change.toolName, change.tier, change.before])).toEqual([["run_command", 3, null]]);
   });
 
   it("does not trust a mark added to latch.lock outside LatchVerify", async () => {

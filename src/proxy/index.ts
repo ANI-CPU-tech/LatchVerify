@@ -2,11 +2,13 @@ import { stat } from "node:fs/promises";
 import { constants } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { isDeepStrictEqual } from "node:util";
 import type { LlmOptions } from "../analyze/llm.js";
 import type { LogLevel } from "../config/env.js";
 import { createLogger } from "../log.js";
 import type { LockFile } from "../schema/index.js";
 import { appendEvent } from "../store/events.js";
+import { ApprovedDefinitions } from "../store/approved.js";
 import { LockIntegrity } from "../store/integrity.js";
 import { emptyLockfile, parseLockfile, pinFirstRun, readLockfileText, writeLockfile } from "../store/lockfile.js";
 import { PENDING_FILE, readPending, withStateLock } from "../store/pending.js";
@@ -14,10 +16,12 @@ import { defaultReviewer } from "../config/reviewer.js";
 import { programName } from "../analyze/hash.js";
 import { REJECTED_FILE, readRejected } from "../store/rejected.js";
 import { buildBlockError } from "./blocker.js";
-import { routeFrame, type InterceptDecision, type InterceptorContext } from "./interceptor.js";
+import { routeFrame, verifyTools, type InterceptDecision, type InterceptorContext } from "./interceptor.js";
 import {
   MAX_LINE_BYTES,
+  idFromEdges,
   isRequest,
+  isResponse,
   readFrames,
   serialize,
   spawnUpstream,
@@ -56,6 +60,18 @@ const DEFAULT_HOLD_TIMEOUT_MS = 10_000;
 /** Default for ProxyOptions.exitGraceMs. */
 const EXIT_GRACE_MS = 5_000;
 
+/**
+ * Bytes waiting to be written to one side, or to be routed there, at which the proxy stops reading
+ * the other. It reads on once half are gone, so a side that stops reading holds up the one that
+ * writes, as it would without a proxy between them, instead of filling memory.
+ */
+const MAX_WAITING_BYTES = 8 * 1024 * 1024;
+
+/** How long one look at latch.lock and the queue serves calls that were already waiting. */
+const REFRESH_REUSE_MS = 50;
+/** How often an idle proxy looks for a decision on a change that waits for one. */
+const DECISION_POLL_MS = 2_000;
+
 /** Signals passed on to the real server. The proxy itself exits when the server does. */
 const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -89,8 +105,10 @@ const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
  * wrote, or an empty lockfile, which blocks every call), and logs a lock_tampered event.
  *
  * When the client closes its input, the server's stdin is closed once everything queued for
- * it is written; when the client stops reading, or either side sends a line longer than
- * `maxLineBytes`, the server is sent SIGTERM. SIGINT, SIGTERM and SIGHUP are passed on to the
+ * it is written; when writing to the client fails, the server is sent SIGTERM. A side that stops
+ * reading is waited for, and the other is not read meanwhile (MAX_WAITING_BYTES); once the proxy is
+ * to stop and the server is gone, only for `exitGraceMs`. A line longer than `maxLineBytes` is
+ * dropped, and the request it was or answered fails with an error. SIGINT, SIGTERM and SIGHUP are passed on to the
  * server. A server that has not exited `exitGraceMs` after its stdin closed is sent SIGTERM, and
  * one still running `exitGraceMs` after any signal is sent SIGKILL, so the proxy never waits on a
  * server forever. If the proxy's own process exits first, the server is killed with it. Only JSON-RPC is written to `output`; diagnostics go to
@@ -176,6 +194,8 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   );
 
   const exitGraceMs = options.exitGraceMs ?? EXIT_GRACE_MS;
+  /** Set once the client closed its input or a signal was passed on: the proxy should not outlive the server by much. */
+  let stopping = false;
   let escalation: NodeJS.Timeout | undefined;
   let running = true;
   void exited.then(() => {
@@ -184,6 +204,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   });
   /** Send `signal` now, and SIGKILL if the server is still running after the grace period. */
   const signalServer = (signal: NodeJS.Signals) => {
+    stopping = true;
     if (!running) return;
     child.kill(signal);
     clearTimeout(escalation);
@@ -198,13 +219,40 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   };
   process.once("exit", killWithProxy);
 
-  const toServer = lineWriter(child.stdin, (error) => logger.error(`could not write to the server: ${error.message}`));
-  const toClient = lineWriter(output, (error) => {
+  const serverBound = backlog(input);
+  const clientBound = backlog(child.stdout);
+  const toServer = lineWriter(child.stdin, serverBound, (error) => logger.error(`could not write to the server: ${error.message}`));
+  const toClient = lineWriter(output, clientBound, (error) => {
     logger.warn(`could not write to the client (${error.message}); stopping the server`);
     signalServer("SIGTERM");
   });
+  /** Resolves when the server is gone, the proxy is to stop, and the client has read nothing for exitGraceMs. */
+  const abandoned = new Promise<void>((resolve) => {
+    const watchClient = () => {
+      let written = toClient.written();
+      const timer = setInterval(() => {
+        if (!stopping) return;
+        if (toClient.written() === written && clientBound.waiting() > 0) {
+          clearInterval(timer);
+          logger.warn(`the client stopped reading; giving up on ${clientBound.waiting()} bytes of output`);
+          resolve();
+        }
+        written = toClient.written();
+      }, exitGraceMs);
+      timer.unref();
+    };
+    if (child.exitCode !== null || child.signalCode !== null) watchClient();
+    else child.once("exit", watchClient);
+  });
 
   const outbox: JsonRpcMessage[] = [];
+  /** Messages of the proxy's own for the client, written after the frame being routed. */
+  const clientOutbox: JsonRpcMessage[] = [];
+  /** The client has fetched the tools, so it holds a list that an approval can outdate. */
+  let clientListed = false;
+  /** The client sent something since refresh() last read the files, so what it read may be older than a call. */
+  let arrivedSinceRefresh = true;
+  let refreshedAt = -Infinity;
   const ctx: InterceptorContext = {
     serverId: options.serverId,
     lockfile,
@@ -214,6 +262,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
     specVersion: null,
     stateDir: options.stateDir,
     observed: new Map(),
+    approved: new ApprovedDefinitions(options.lockfilePath, options.serverId),
     verified: false,
     ownRequests: new Map(),
     // Loaded only when the advisory pass is on, so a proxy without it never holds the LLM client.
@@ -246,7 +295,11 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
         logger.error(`could not pin ${options.serverId} on its first run: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       }),
-    refresh: async () => {
+    refresh: async (now = false) => {
+      // Calls that arrived together share one look: each of them was sent before it.
+      if (!now && !arrivedSinceRefresh && performance.now() - refreshedAt < REFRESH_REUSE_MS) return;
+      arrivedSinceRefresh = false;
+      refreshedAt = performance.now();
       // The queue, then the rejections, then latch.lock: a decision writes them in the opposite
       // order, so a change seen gone from the queue is always seen approved or rejected too.
       const nextPending = await fileStamp(pendingPath).catch(() => pendingStamp);
@@ -276,6 +329,9 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
         try {
           const current = ctx.lockfile;
           ctx.lockfile = await loadLockfile(async () => current);
+          // An approval changes what the client may see: have it fetch the list again.
+          const pins = (lock: LockFile) => (Object.hasOwn(lock.servers, options.serverId) ? lock.servers[options.serverId]!.tools : []);
+          if (clientListed && !isDeepStrictEqual(pins(current), pins(ctx.lockfile))) clientOutbox.push({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
           logger.debug(`reloaded ${options.lockfilePath}`);
         } catch (error) {
           logger.warn(`kept the previous latch.lock: ${error instanceof Error ? error.message : String(error)}`);
@@ -288,6 +344,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   const handle = async (direction: Direction, frame: Frame | typeof END): Promise<void> => {
     if (frame === END) {
       await toServer.flushed();
+      stopping = true;
       child.stdin.end();
       clearTimeout(escalation);
       escalation = setTimeout(() => {
@@ -297,6 +354,7 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
       }, exitGraceMs);
       return;
     }
+    if (direction === "client->server" && frame.message !== null && "method" in frame.message && frame.message.method === "tools/list") clientListed = true;
     let decision: InterceptDecision;
     try {
       decision = await routeFrame(ctx, direction, frame);
@@ -309,7 +367,11 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
     if (decision.action === "forward") onward.write(frame.raw);
     else if (decision.action === "rewrite") onward.write(serialize(decision.message));
     else if (decision.action === "respond") back.write(serialize(decision.message));
+    sendOutbox();
+  };
+  const sendOutbox = () => {
     for (const message of outbox.splice(0)) toServer.write(serialize(message));
+    for (const message of clientOutbox.splice(0)) toClient.write(serialize(message));
   };
 
   // Client frames held while the server's tools are unverified; null when nothing is held.
@@ -323,6 +385,8 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
     } else if (frame !== END && !ctx.verified && isToolsCall(frame)) {
       logger.debug(`holding ${describeFrame(frame)} until the server's tools are verified`);
       held = [frame];
+      verifyTools(ctx, frame.message!);
+      sendOutbox();
       holdTimer = setTimeout(() => enqueue(() => release(true)), holdTimeoutMs);
     } else {
       await handle("client->server", frame);
@@ -355,31 +419,45 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   const enqueue = (task: () => Promise<void>) => {
     queue = queue.then(task).catch((error: unknown) => logger.error(`internal error: ${String(error)}`));
   };
-  const { maxLineBytes } = options;
-  const stopClient = readFrames(input, (frame) => enqueue(() => fromClient(frame)), {
-    maxLineBytes,
-    onOverflow: () => {
-      logger.warn(`the client sent a line longer than ${maxLineBytes ?? MAX_LINE_BYTES} bytes; stopping the server`);
-      signalServer("SIGTERM");
-    },
-  });
+  const maxLineBytes = options.maxLineBytes ?? MAX_LINE_BYTES;
+  /** Route a frame in its turn. Until then it counts as waiting, so a flood stops its sender. */
+  const arrive = (frame: Frame, bound: Backlog, route: () => Promise<void>) => {
+    if (bound === serverBound) arrivedSinceRefresh = true;
+    bound.add(frame.raw.length);
+    enqueue(() => route().finally(() => bound.remove(frame.raw.length)));
+  };
+  /** A line too long to check was dropped. Its request cannot succeed any more, so say so now. */
+  const onOversized = (who: "client" | "server") => (head: string, tail: string) =>
+    enqueue(async () => {
+      logger.warn(`dropped a line from the ${who} that was longer than ${maxLineBytes} bytes`);
+      const id = idFromEdges(head, tail);
+      if (id === undefined || (who === "server" && ctx.ownRequests.delete(id))) return;
+      const message = `LatchVerify dropped this ${who === "client" ? "request" : "response"}: it is longer than ${maxLineBytes} bytes`;
+      toClient.write(serialize({ jsonrpc: "2.0", id, error: { code: -32603, message } }));
+    });
+  const stopClient = readFrames(input, (frame) => arrive(frame, serverBound, () => fromClient(frame)), { maxLineBytes, onOversized: onOversized("client") });
   const stopServer = readFrames(
     child.stdout,
     (frame) =>
-      enqueue(async () => {
+      arrive(frame, clientBound, async () => {
         await handle("server->client", frame);
         await release(false);
       }),
-    {
-      maxLineBytes,
-      onOverflow: () => {
-        logger.warn(`the server wrote a line longer than ${maxLineBytes ?? MAX_LINE_BYTES} bytes; stopping it`);
-        signalServer("SIGTERM");
-      },
-    },
+    { maxLineBytes, onOversized: onOversized("server") },
   );
-  // Registered after readFrames, so readline has delivered a final unterminated line by now.
+  // Registered after readFrames, so it has delivered a final unterminated line by now.
   input.once("end", () => enqueue(() => fromClient(END)));
+
+  // While something waits for a person, notice their decision even if the client is idle. In the
+  // queue like a frame, so it never changes the state a frame is being judged by.
+  const decisionTimer = setInterval(() => {
+    if (!clientListed || !ctx.pending.some((change) => change.serverId === options.serverId)) return;
+    enqueue(async () => {
+      await ctx.refresh(true);
+      sendOutbox();
+    });
+  }, DECISION_POLL_MS);
+  decisionTimer.unref();
 
   const handlers = FORWARDED_SIGNALS.map((signal) => {
     const handler = () => {
@@ -391,12 +469,19 @@ export async function startProxy(options: ProxyOptions): Promise<number> {
   });
 
   try {
-    const [code, signal] = await exited;
-    await queue;
-    await toClient.flushed();
-    return code ?? (signal !== null ? 128 + (constants.signals[signal] ?? 0) : 1);
+    const delivered = exited.then(async () => {
+      await queue;
+      await toClient.flushed();
+    });
+    const gaveUp = await Promise.race([delivered.then(() => false), abandoned.then(() => true)]);
+    const signal = child.signalCode;
+    const code = child.exitCode ?? (signal !== null ? 128 + (constants.signals[signal] ?? 0) : 1);
+    // The write nobody reads would keep this process alive.
+    if (gaveUp && output === process.stdout) process.exit(code);
+    return code;
   } finally {
     clearTimeout(holdTimer);
+    clearInterval(decisionTimer);
     clearTimeout(escalation);
     process.off("exit", killWithProxy);
     stopClient();
@@ -445,7 +530,8 @@ function keepsOrderWithCalls(frame: Frame): boolean {
 /**
  * The decision when routing itself failed. A tools/call from the client is answered with an
  * error rather than forwarded unchecked, and the server is marked unverified so later calls are
- * blocked until a tool list is analyzed again. Anything else is forwarded.
+ * blocked until a tool list is analyzed again. Nothing from the server is passed on unchecked: an
+ * answer becomes an error, anything else is dropped. The rest of what the client sends is forwarded.
  */
 function failClosed(ctx: InterceptorContext, direction: Direction, frame: Frame): InterceptDecision {
   ctx.verified = false;
@@ -454,13 +540,43 @@ function failClosed(ctx: InterceptorContext, direction: Direction, frame: Frame)
     const name = (message.params as { name?: unknown } | null | undefined)?.name;
     return { action: "respond", message: buildBlockError(message.id, typeof name === "string" ? name : "(unnamed)", { kind: "internal_error" }) };
   }
-  return { action: "forward" };
+  if (direction === "client->server") return { action: "forward" };
+  if (message === null || !isResponse(message)) return { action: "drop" };
+  return { action: "rewrite", message: { jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "LatchVerify could not check this response, so it was withheld" } } };
+}
+
+interface Backlog {
+  add(bytes: number): void;
+  remove(bytes: number): void;
+  waiting(): number;
+}
+
+/** Counts bytes read from `source` that are not written yet, and stops reading it while there are too many. */
+function backlog(source: Readable): Backlog {
+  let bytes = 0;
+  let paused = false;
+  return {
+    add(count) {
+      bytes += count;
+      if (paused || bytes <= MAX_WAITING_BYTES) return;
+      paused = true;
+      source.pause();
+    },
+    remove(count) {
+      bytes -= count;
+      if (!paused || bytes > MAX_WAITING_BYTES / 2) return;
+      paused = false;
+      source.resume();
+    },
+    waiting: () => bytes,
+  };
 }
 
 /** Ordered, non-blocking line writes to one stream. The first failure is reported once. */
-function lineWriter(stream: Writable, onError: (error: Error) => void) {
+function lineWriter(stream: Writable, bound: Backlog, onError: (error: Error) => void) {
   let chain = Promise.resolve();
   let failed = false;
+  let written = 0;
   const fail = (error: unknown) => {
     if (failed) return;
     failed = true;
@@ -470,8 +586,17 @@ function lineWriter(stream: Writable, onError: (error: Error) => void) {
   return {
     write(line: string): void {
       if (failed) return;
-      chain = chain.then(() => writeLine(stream, line)).catch(fail);
+      bound.add(line.length);
+      chain = chain
+        .then(() => (failed ? undefined : writeLine(stream, line)))
+        .catch(fail)
+        .finally(() => {
+          written++;
+          bound.remove(line.length);
+        });
     },
+    /** Lines written so far, to tell a slow reader from one that stopped. */
+    written: () => written,
     flushed: (): Promise<void> => chain,
   };
 }

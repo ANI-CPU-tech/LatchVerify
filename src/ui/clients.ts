@@ -2,6 +2,7 @@ import { programName } from "../analyze/hash.js";
 import { CLIENT_NAMES } from "../config/client-names.js";
 import { detectClients, proxyLaunchOf, unwrapProxy, type ClientId } from "../config/clients.js";
 import type { ClientReport, ClientsReport, LockFile, Settings } from "../schema/index.js";
+import { pinnedTools } from "../schema/tool.js";
 
 /**
  * The clients found on this machine, per client, for GET /api/clients (ClientsReportSchema): the
@@ -32,7 +33,7 @@ export async function clientsReport(lock: LockFile, settings: Settings): Promise
         program: programName(unwrapProxy(server).command),
         linked: proxyLaunchOf(server) !== undefined,
         pin: pinned === undefined ? "absent" : pinned.trustOnFirstUse === true ? "first_run" : "pinned",
-        tools: pinned?.tools.length ?? 0,
+        tools: pinned === undefined ? 0 : pinnedTools(pinned).length,
       });
     }
   }

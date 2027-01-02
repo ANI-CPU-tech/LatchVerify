@@ -1,5 +1,5 @@
 import { isAutoPass } from "../analyze/tiers.js";
-import type { PendingChange, Rejection } from "../schema/index.js";
+import { pinnedTools, type PendingChange, type Rejection } from "../schema/index.js";
 import { readLockfile, removeServer, withApproval, writeLockfile } from "./lockfile.js";
 import { updatePending } from "./pending.js";
 import { readRejected, writeRejected } from "./rejected.js";
@@ -14,15 +14,16 @@ import { readRejected, writeRejected } from "./rejected.js";
  * Approve every tier 0 and 1 change in the queue (no capability gained or loosened), in one
  * latch.lock write. A change approveLowRisk cannot record (its server is not in latch.lock) stays
  * queued. latch.lock is written before the queue, as for a single approval: a crash in between
- * leaves the changes queued, and approving them again is idempotent.
+ * leaves the changes queued, and approving them again is idempotent. With `ids`, only those of them:
+ * the ones a person was shown, so that text queued meanwhile is not approved unread.
  */
-export async function approveLowRisk(options: { lockfilePath: string; stateDir: string; reviewer: string; now: Date }): Promise<{
+export async function approveLowRisk(options: { lockfilePath: string; stateDir: string; reviewer: string; now: Date; ids?: ReadonlySet<string> }): Promise<{
   approved: PendingChange[];
   skipped: PendingChange[];
 }> {
   const result = { approved: [] as PendingChange[], skipped: [] as PendingChange[] };
   await updatePending(options.stateDir, async (queue) => {
-    const candidates = queue.filter((change) => isAutoPass(change.tier));
+    const candidates = queue.filter((change) => isAutoPass(change.tier) && options.ids?.has(change.id) !== false);
     if (candidates.length === 0) return queue;
     let lock = await readLockfile(options.lockfilePath);
     for (const change of candidates) {
@@ -83,7 +84,7 @@ export async function forgetServer(options: { lockfilePath: string; stateDir: st
     const keptRejections = rejected.filter((entry) => entry.serverId !== options.serverId);
     if (keptRejections.length !== rejected.length) await writeRejected(options.stateDir, keptRejections);
     const keptQueue = queue.filter((change) => change.serverId !== options.serverId);
-    result = { tools: server.tools.length, pending: queue.length - keptQueue.length, rejections: rejected.length - keptRejections.length };
+    result = { tools: pinnedTools(server).length, pending: queue.length - keptQueue.length, rejections: rejected.length - keptRejections.length };
     return keptQueue.length === queue.length ? queue : keptQueue;
   });
   return result;

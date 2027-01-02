@@ -1,6 +1,7 @@
 import { PassThrough } from "node:stream";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { runUnlink } from "../commands/setup.js";
 import { SUPPORTED_CLIENTS, type ClientId, type ProxyLaunch } from "../config/clients.js";
@@ -36,6 +37,10 @@ export interface RouteDeps {
   /** How entries linked by POST /api/clients/:id/connect start latch. Defaults to INSTALL_LAUNCH. */
   launch?: ProxyLaunch;
 }
+
+/** A queue of 10,000 change ids fits. */
+const MAX_IDS_BYTES = 256 * 1024;
+const ApproveSafeSchema = z.object({ ids: z.array(z.string()) });
 
 /** Largest PUT /api/settings body. */
 const MAX_SETTINGS_BYTES = 16 * 1024;
@@ -217,9 +222,12 @@ export function createRoutes(deps: RouteDeps): Hono {
   // Approve every tier 0 and 1 change at once (no capability gained or loosened), in one
   // latch.lock write; tier 2 and 3 stay for one-by-one review. Returns { approved, skipped }:
   // skipped changes (server not in latch.lock) stay queued.
-  app.post("/api/pending/approve-safe", async (c) => {
+  // The body { ids } names the changes the person was shown; one queued since then is left alone.
+  app.post("/api/pending/approve-safe", bodyLimit({ maxSize: MAX_IDS_BYTES, onError: (c) => c.json({ error: `the list of changes is over ${MAX_IDS_BYTES} bytes` }, 413) }), async (c) => {
+    const body = ApproveSafeSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) throw new ApiError(400, "the body must be { ids: [...] }, the changes to approve");
     const at = now();
-    const { approved, skipped } = await approveLowRisk({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, reviewer, now: at });
+    const { approved, skipped } = await approveLowRisk({ lockfilePath: deps.lockfilePath, stateDir: deps.stateDir, reviewer, now: at, ids: new Set(body.data.ids) });
     await logEvents(
       deps.stateDir,
       approved.map((change) => ({

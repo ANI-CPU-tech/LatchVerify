@@ -51,6 +51,18 @@ export const DeclaredAnnotationsSchema = z.object({
 });
 export type DeclaredAnnotations = z.infer<typeof DeclaredAnnotationsSchema>;
 
+/**
+ * What the model may write into the tool freely. A new free-text input can carry anything out of the
+ * conversation or into the server, whatever it is called, so gaining one needs review.
+ */
+export const InputsCapabilitySchema = z.object({
+  /** Parameters that accept any string, sorted. */
+  freeText: z.array(z.string()),
+  /** True when the schema also accepts parameters it does not name. */
+  open: z.boolean(),
+});
+export type InputsCapability = z.infer<typeof InputsCapabilitySchema>;
+
 /** Structured capability set derived from one tool definition. Diffed instead of text. */
 export const CapabilitySetSchema = z.object({
   filesystem: FilesystemCapabilitySchema,
@@ -60,6 +72,8 @@ export const CapabilitySetSchema = z.object({
   /** Names of tools on *other* servers referenced from this tool's text. */
   crossServerRefs: z.array(z.string()),
   declared: DeclaredAnnotationsSchema,
+  /** Absent in records pinned before 0.5.0, whose inputs are first compared after their next approval. */
+  inputs: InputsCapabilitySchema.optional(),
 });
 export type CapabilitySet = z.infer<typeof CapabilitySetSchema>;
 

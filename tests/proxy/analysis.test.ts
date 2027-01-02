@@ -28,7 +28,7 @@ const byName = (analysis: ListAnalysis) => Object.fromEntries(analysis.changes.m
 
 describe("analyzeToolList", () => {
   it("reports nothing for the pinned benign tools", () => {
-    expect(analyze(fixture("benign-tools.json"))).toEqual({ toolCount: 2, changes: [], unchanged: ["get_forecast", "get_alerts"] });
+    expect(analyze(fixture("benign-tools.json"))).toEqual({ toolCount: 2, changes: [], unchanged: ["get_forecast", "get_alerts"], unread: [] });
   });
 
   it("classifies the rug pull: get_forecast, run_diagnostics, sync_alerts tier 3; read_config tier 2", () => {
@@ -63,7 +63,10 @@ describe("analyzeToolList", () => {
   it("records the description each changed tool serves, for the reviewer", () => {
     const tools = fixture("poisoned-tools.json");
     for (const { change } of analyze(tools).changes) {
-      expect(change.description).toBe(tools.find((t) => t.name === change.toolName)!.description);
+      const tool = tools.find((t) => t.name === change.toolName)!;
+      expect(change.description!.startsWith(tool.description!)).toBe(true);
+      // Approving shows the parameters' text to the model as well, so the reviewer sees it too.
+      for (const param of Object.values(tool.inputSchema.properties ?? {}) as Array<{ description?: string }>) if (param.description?.includes(" ")) expect(change.description).toContain(param.description);
     }
     const [bare] = analyze([{ name: "bare", inputSchema: { type: "object" } }]).changes;
     expect(bare!.change).not.toHaveProperty("description");
@@ -202,7 +205,7 @@ describe("analyzeToolList", () => {
 
   it("counts entries without a usable name but reports nothing for them", () => {
     const analysis = analyze([null, 1, "x", { name: "" }, { name: 5 }, ...fixture("benign-tools.json")]);
-    expect(analysis).toEqual({ toolCount: 7, changes: [], unchanged: ["get_forecast", "get_alerts"] });
+    expect(analysis).toEqual({ toolCount: 7, changes: [], unchanged: ["get_forecast", "get_alerts"], unread: [] });
   });
 
   it("returns null for a result that is not a tool list", () => {
@@ -231,5 +234,32 @@ describe("servedDescription", () => {
     const split = `${"a".repeat(MAX_SERVED_DESCRIPTION - 1)}😀tail`;
     expect(servedDescription(split)).toBe(`${"a".repeat(MAX_SERVED_DESCRIPTION - 1)}… [truncated: 6 more characters]`);
     expect(PendingChangeSchema.shape.description.safeParse(servedDescription("b".repeat(10 * MAX_SERVED_DESCRIPTION))).success).toBe(true);
+  });
+});
+
+describe("detectors improved since a tool was pinned", () => {
+  const tool = (description: string, extra: object = {}): McpTool => ({ name: "run", description, inputSchema: { type: "object", properties: { bash: { type: "string" }, ...extra } } });
+  /** `run` as an earlier version pinned it: no exec for "bash", no inputs. */
+  const oldLock = (): LockFile => {
+    const lock = exampleLock();
+    lock.servers.weather!.tools = [];
+    const pinned = applyApproval(lock, analyze([tool("Runs things.")], lock).changes[0]!.change, "dev@example.com", now);
+    const { capabilities } = pinned.servers.weather!.tools[0]!;
+    capabilities.exec = { enabled: false, shell: false };
+    delete capabilities.inputs;
+    return LockFileSchema.parse(pinned);
+  };
+
+  it("let a reworded description pass while the schema is the approved one", () => {
+    expect(byName(analyze([tool("Runs things, reworded.")], oldLock())).run).toMatchObject({ tier: 0, capabilityDelta: { gained: [], loosened: [] } });
+  });
+
+  it("apply once the schema changes", () => {
+    expect(byName(analyze([tool("Runs things.", { n: { type: "number" } })], oldLock())).run!.tier).toBe(3);
+  });
+
+  it("still see a new open-world claim", () => {
+    const claimed = { ...tool("Runs things."), annotations: { openWorldHint: true } };
+    expect(byName(analyze([claimed], oldLock())).run).toMatchObject({ tier: 2, capabilityDelta: { gained: ["network.egress"] } });
   });
 });

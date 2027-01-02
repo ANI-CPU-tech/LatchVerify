@@ -1,7 +1,8 @@
+import { onlyHidesText } from "@schema/index.js";
 import { useState } from "react";
 import type { ReviewItem } from "../lib/api";
 import { describeError } from "../lib/data";
-import { dateTime, explainChange, relativeTime, visibleText, type Tone } from "../lib/format";
+import { changeName, dateTime, explainChange, relativeTime, visibleText, type Tone } from "../lib/format";
 import { CapabilityDiff } from "./CapabilityDiff";
 import { FindingList } from "./FindingList";
 import { AlertIcon, CheckIcon } from "./icons";
@@ -30,6 +31,7 @@ const SEGMENTS = [
  * hashes, not text, so this is what the reviewer gets in place of a text diff.
  */
 function SegmentChanges({ change }: { change: ReviewItem["change"] }) {
+  if (onlyHidesText(change)) return null;
   if (!change.before) {
     return <p className="text-sm text-muted-foreground">New tool: there is no approved definition to compare with.</p>;
   }
@@ -56,10 +58,15 @@ function SegmentChanges({ change }: { change: ReviewItem["change"] }) {
 function ServedDescription({ text }: { text: string }) {
   return (
     <div className="space-y-1">
-      <h3 className="text-xs font-medium text-muted-foreground">Description the server now serves</h3>
+      <h3 className="text-xs font-medium text-muted-foreground">Text the model reads once approved</h3>
       <p className="whitespace-pre-wrap break-words rounded-md border bg-muted/40 p-3 font-mono text-xs leading-relaxed">{visibleText(text)}</p>
     </div>
   );
+}
+
+/** The tabs with the text in front when reading it is the whole decision. */
+function textFirst<T extends { id: string }>(change: ReviewItem["change"], tabs: T[]): T[] {
+  return change.tier <= 1 || onlyHidesText(change) ? [...tabs.filter((tab) => tab.id === "definition"), ...tabs.filter((tab) => tab.id !== "definition")] : tabs;
 }
 
 /** What the reviewer can do with a change. Absent when the screen shows sample data. */
@@ -105,9 +112,9 @@ export function ChangeDetail({ item, actions }: { item: ReviewItem; actions?: Ch
       <header className="space-y-1">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="min-w-0 break-all font-display text-lg font-bold">
-            {change.serverId} / {change.toolName}
+            {change.serverId} / {changeName(change)}
           </h2>
-          <TierBadge tier={change.tier} />
+          <TierBadge tier={change.tier} change={change} />
         </div>
         <p className="text-xs text-muted-foreground">
           <span className="font-mono">{change.id}</span> · detected{" "}
@@ -127,7 +134,7 @@ export function ChangeDetail({ item, actions }: { item: ReviewItem; actions?: Ch
 
       <Tabs
         label="Change details"
-        tabs={[
+        tabs={textFirst(change, [
           {
             id: "capabilities",
             label: "Capabilities",
@@ -162,7 +169,7 @@ export function ChangeDetail({ item, actions }: { item: ReviewItem; actions?: Ch
               </div>
             ),
           },
-        ]}
+        ])}
       />
 
       <footer className="space-y-3 border-t pt-4">

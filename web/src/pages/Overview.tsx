@@ -4,7 +4,7 @@ import { StatusHero } from "../components/StatusHero";
 import { TierBadge } from "../components/TierBadge";
 import { Badge, EmptyState, ErrorState, LoadingState, PageHeader, Panel, PanelLink, StatusDot, TONE_TEXT } from "../components/ui";
 import { useData, type Resource } from "../lib/data";
-import { approvedToolCount, dateTime, describeEvent, protection, relativeTime, serverSummaries, type Tone } from "../lib/format";
+import { changeName, approvedToolCount, dateTime, describeEvent, protection, relativeTime, serverSummaries, type Tone } from "../lib/format";
 import { href } from "../lib/router";
 import { useCountUp } from "../lib/useCountUp";
 
@@ -126,9 +126,9 @@ export function Overview() {
               <li key={change.id}>
                 <a href={href({ page: "review", id: change.id })} className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-muted/50">
                   <span className="min-w-0 flex-1 truncate font-mono text-sm">
-                    {change.serverId} / {change.toolName}
+                    {change.serverId} / {changeName(change)}
                   </span>
-                  <TierBadge tier={change.tier} />
+                  <TierBadge tier={change.tier} change={change} />
                 </a>
               </li>
             ))}

@@ -49,7 +49,7 @@ never stdout, because stdout is the protocol.
 
 | Message | Direction | What LatchVerify does |
 |---|---|---|
-| `tools/list` response | server → client | Capture every tool, extract capabilities, diff against `latch.lock`, queue changes. The list is still forwarded, except that a tier-3 tool reaches the client as its name and a "withheld" notice, never its own description or schema. |
+| `tools/list` response | server → client | Capture every tool, extract capabilities, diff against `latch.lock`, queue changes. The list is still forwarded, but only with text a person approved: a tier-3 or unapproved tool is its name and a notice, a tier-2 change shows the approved definition, and a reworded tool keeps its approved text in the structure served now. |
 | `tools/call` request | client → server | Block when the tool is unpinned or has a pending tier-2+ change. Otherwise forward. |
 | `notifications/tools/list_changed` | server → client | The rug-pull signal. Re-fetch `tools/list` from the server and analyze it before the client acts on the change. Then forward the notification. |
 
@@ -125,8 +125,11 @@ the server serves that exact definition, and does not queue it again, even after
 Review Queue) takes one back and logs an `unrejected` event. The definition is queued again the
 next time a proxy sees the server's tool list.
 
-`latch review --approve-safe` (or **Approve all** on the Review Queue) approves every tier 0 and 1
-change in one `latch.lock` write. `latch forget <server>` removes a server from `latch.lock` with
+`latch review --approve-safe` approves every tier 0 and 1 change in one `latch.lock` write. The
+Review Queue does it per server, below the texts it shows, and names the changes it showed
+(`POST /api/pending/approve-safe` takes their ids), so one queued meanwhile is not approved unread.
+A running proxy then sends the client `notifications/tools/list_changed`, so an open chat can fetch
+the approved text. `latch forget <server>` removes a server from `latch.lock` with
 its pending changes and rejections. All three live in `store/decisions.ts`, shared by the CLI and
 the review API, and run under the queue lock.
 
@@ -144,7 +147,9 @@ the review API, and run under the queue lock.
   with the client's own env, pins the tools of the server's first complete `tools/list`
   (`pinFirstRun`), holding back every tier-3 tool: hidden instructions, obfuscation, cross-server
   references, and exec or credential access, the same rule such a tool meets if it appears later.
-  A held tool is queued, blocked and withheld from the model until someone approves it. Pinning
+  A held tool is queued, blocked and withheld from the model until someone approves it. The other
+  tools are callable at once, but nobody has read them: each pin is marked `unread`, its text is
+  kept from the model and it is queued as a tier-0 change until a person approves it. Pinning
   happens only if the integrity record vouches for the `latch.lock` the proxy reads.
 - **Background sync.** `latch watch` (`src/daemon/`) watches the folders of the client configs,
   syncs one second after a change and every minute: new servers of connected clients are linked,
@@ -227,8 +232,16 @@ the same OS user as LatchVerify and can read and write the same files:
   trusted to weaken anything: it cannot set `LATCH_INTEGRITY_DIR` or `LATCH_UPDATE_URL`, nor a
   `LATCH_LLM_BASE_URL` for a key from the environment, and `latch setup` and `latch watch` ignore
   its lockfile path. The installed app does not read `.env` at all.
-- **Its tool descriptions.** A tier-3 tool reaches the model as its name and a "withheld"
-  notice, never its own text.
+- **Its tool descriptions.** The model never reads tool text nobody approved (`proxy/view.ts`), so
+  the wording of an attack does not matter. `store/approved.ts` keeps the text of each definition
+  that matched its pin, per user, beside the integrity records. It is used only when it hashes to the
+  pinned record, so editing it gains nothing. Where the text was never seen (a lockfile that came
+  through git, with the server already reworded), a notice takes the description's place.
+- **A server's own text.** Its `instructions`, `serverInfo` and the descriptions of its prompts,
+  arguments, resources and templates reach the model too. `proxy/server-text.ts` leaves them out
+  until a person approves them, as one entry per server with the reserved name `(server text)`,
+  pinned like a tool. Text that changes later shows in its approved version. Short labels (a prompt's
+  name, a title of up to three words, a resource's name) pass, since a client needs them to list anything.
 - **The review queue.** Editing `pending.json` does not unblock a tier-2 or tier-3 change:
   the proxy re-derives every change from the server's own tool list, and a change it has
   seen stays blocked in memory for the session. Taking a rejection back (`latch rejected remove`,
@@ -237,6 +250,11 @@ the same OS user as LatchVerify and can read and write the same files:
 
 What it cannot do:
 
+- **Judge text for you.** Phrase matching marks known wordings, several languages and common
+  encodings as tier 3, which no bulk approval takes. Any other wording waits for you to read it, so an
+  approval is only as good as that reading.
+- **Check what a tool returns.** The result of a call, a prompt's messages and a resource's contents
+  are data that changes with every call; they are passed on as they are.
 - **Prevent a same-user attacker.** A program written against LatchVerify can read the
   integrity key, forge a record, or delete one before any proxy has seen it (a proxy accepts
   a lockfile with no record, so lockfiles written before integrity records existed keep
@@ -262,7 +280,10 @@ into typed objects and re-serialize them. For a proxy that causes three problems
    `initialize`, pings and capability negotiation itself. A transparent proxy must
    let the real endpoints negotiate with each other.
 
-So `proxy/transport.ts` reads stdin and the child's stdout with `readline`, one
+One exception keeps the client from reading what the proxy could not: a server line that is not JSON
+is dropped, and one that is JSON but for `NaN` or `Infinity` is passed on with `null` for them.
+
+So `proxy/transport.ts` reads stdin and the child's stdout with its own `readFrames`, one
 JSON-RPC message per line, and keeps the original line (`Frame.raw`). Untouched
 frames are written back byte-for-byte. Only messages the proxy rewrites or creates
 (block errors, its own `tools/list` re-fetch, a tool list with tier-3 tools withheld) are

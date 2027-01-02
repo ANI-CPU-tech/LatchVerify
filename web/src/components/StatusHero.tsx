@@ -38,11 +38,11 @@ export function StatusHero({ coverage, ...rest }: Omit<Parameters<typeof overall
     <section aria-label="Status" className="relative overflow-hidden rounded-lg border bg-card text-card-foreground shadow-card">
       <div
         aria-hidden="true"
-        className="h-24 bg-gradient-to-b from-art-sky to-art-horizon [mask-image:linear-gradient(to_top,transparent,black_45%)] md:absolute md:inset-y-0 md:right-0 md:h-auto md:w-[46%] md:[mask-image:linear-gradient(to_right,transparent,black_45%)]"
+        className="h-24 bg-gradient-to-b from-art-sky to-art-horizon [mask-image:linear-gradient(to_top,transparent,black_45%)] lg:absolute lg:inset-y-0 lg:right-0 lg:h-auto lg:w-[46%] lg:[mask-image:linear-gradient(to_right,transparent,black_45%)]"
       >
         <PixelLandscape {...sceneFor(theme)} className="h-full w-full" />
       </div>
-      <div className="flex flex-wrap items-center gap-5 p-5 md:min-h-48 md:w-[56%] md:flex-nowrap md:p-6">
+      <div className="flex flex-wrap items-center gap-5 p-5 lg:min-h-48 lg:w-[56%] lg:flex-nowrap lg:p-6">
         {ring && <Ring done={ring.protected} total={ring.total} tone={ring.open.length > 0 ? "warning" : "success"} />}
         <div className="min-w-0 flex-1 basis-56 space-y-2">
           <div role={status.tone === "destructive" ? "alert" : undefined} className="space-y-1">

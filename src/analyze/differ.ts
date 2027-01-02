@@ -65,6 +65,8 @@ const sortedUnique = (keys: Iterable<string>): string[] => [...new Set(keys)].so
  *   a fixed list of commands or arguments becomes free-form, and "filesystem.paths:<path>" /
  *   "network.domains:<host>" / "exec.commands:<value>" for each entry added to an allow-list
  *   that is constrained on both sides (a list appearing or vanishing is already a scope change);
+ *   "inputs:<name>" for each parameter that newly accepts any text and "inputs.open" when the schema
+ *   starts accepting parameters it does not name, both only against a record that lists its inputs;
  * - lost also takes the opposite width changes: a constraint added narrows the tool.
  * `before` null (a tool seen for the first time) is compared with the empty set, so every
  * capability it has is gained. Declared annotations are claims, not capabilities, and are not
@@ -97,7 +99,31 @@ export function diffCapabilities(before: CapabilitySet | null, after: Capability
     else if (after.exec.commands) lost.push("exec.commands");
   }
 
+  if (base.inputs && after.inputs) {
+    diffAllowList("inputs", base.inputs.freeText, after.inputs.freeText, loosened, lost);
+    if (after.inputs.open && !base.inputs.open) loosened.push("inputs.open");
+    if (!after.inputs.open && base.inputs.open) lost.push("inputs.open");
+  }
+
   return { gained: sortedUnique(gained), lost: sortedUnique(lost), loosened: sortedUnique(loosened) };
+}
+
+/**
+ * The approved capabilities to compare `after` with when the inputSchema is still the approved one.
+ * What the schema alone decides cannot have changed then, so a difference there only means that
+ * LatchVerify reads schemas better than when the tool was pinned: blocking a reword for it would be
+ * phantom drift. What text and annotations decide (writing, a claimed open world) is still compared.
+ */
+export function withSameSchema(before: CapabilitySet, after: CapabilitySet): CapabilitySet {
+  const claimedNetwork = after.declared.openWorldHint === true && before.declared.openWorldHint !== true;
+  return {
+    ...before,
+    filesystem: { ...after.filesystem, write: before.filesystem.write },
+    exec: after.exec,
+    network: claimedNetwork ? before.network : after.network,
+    credentials: after.credentials,
+    inputs: after.inputs,
+  };
 }
 
 /** Egress limited to schema-pinned destinations. */

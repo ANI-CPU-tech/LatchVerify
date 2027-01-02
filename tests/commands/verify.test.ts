@@ -240,7 +240,7 @@ describe("runVerify --json", () => {
     ]);
     const forecast = tools[0]!;
     expect(forecast.reason).toMatch(/^Critical pattern finding/);
-    expect(forecast.capabilityDelta).toEqual({ gained: [], lost: [], loosened: [] });
+    expect(forecast.capabilityDelta).toEqual({ gained: [], lost: [], loosened: ["inputs:notes"] });
     expect(forecast.findings!.some((f) => f.severity === "critical" && f.evidence.includes("~/.ssh/id_rsa"))).toBe(true);
   });
 

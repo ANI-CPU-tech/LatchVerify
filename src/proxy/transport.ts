@@ -1,5 +1,4 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
 
@@ -70,6 +69,34 @@ export function parseLine(line: string): Frame {
 }
 
 /**
+ * Parse a line that is JSON but for the numbers Python and others write for it: NaN and the
+ * infinities, read as null (what JSON.stringify writes for them). Undefined when it is not even that.
+ */
+export function parseLenient(line: string): unknown {
+  let fixed = "";
+  let kept = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      // Skip the string: the words inside it are text.
+      for (i++; i < line.length && line[i] !== '"'; i++) if (line[i] === "\\") i++;
+    } else if (ch === "N" || ch === "I" || ch === "i" || ch === "n") {
+      const word = /^(?:nan|infinity|inf)(?![a-z0-9_])/i.exec(line.slice(i, i + 9))?.[0];
+      if (word === undefined) continue;
+      const start = line[i - 1] === "-" || line[i - 1] === "+" ? i - 1 : i;
+      fixed += `${line.slice(kept, start)}null`;
+      i += word.length - 1;
+      kept = i + 1;
+    }
+  }
+  try {
+    return JSON.parse(fixed + line.slice(kept));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * One message as a newline-terminated line. Used only for messages the proxy rewrites or
  * synthesizes; everything else is forwarded as Frame.raw. JSON.stringify escapes control
  * characters inside strings, so the result never contains a line break before the final "\n".
@@ -81,8 +108,8 @@ export function serialize(message: JsonRpcMessage): string {
 }
 
 /**
- * Longest line readFrames accepts, in bytes. readline buffers a line until its terminator, so a
- * peer that never sends one would otherwise grow memory without bound. Generous on purpose: a
+ * Longest line readFrames accepts, in bytes: a peer that never ends one would otherwise grow memory
+ * without bound. Generous on purpose: a
  * resources/read result can carry a large file as base64 on a single line.
  */
 export const MAX_LINE_BYTES = 64 * 1024 * 1024;
@@ -91,22 +118,26 @@ export interface ReadFramesOptions {
   /** Defaults to MAX_LINE_BYTES. */
   maxLineBytes?: number;
   /**
-   * Called once when a line grows past maxLineBytes; the reader has stopped by then. The default
-   * destroys `input`, so a peer cannot keep writing into a pipe nobody reads.
+   * Called when a line longer than maxLineBytes ends, with its first and last EDGE_BYTES bytes; the
+   * rest was thrown away as it arrived, and reading goes on with the next line. Without it, such a
+   * line stops the reader and destroys `input`.
    */
-  onOverflow?: () => void;
+  onOversized?: (head: string, tail: string) => void;
 }
+
+/** How much of each end of an oversized line is kept, enough to find the id of the message it was. */
+const EDGE_BYTES = 4096;
+const LF = 0x0a;
+const CR = 0x0d;
 
 /**
  * Read `input` line by line and call onFrame with each parsed line, in order. A final line
  * without a terminator is delivered when the stream ends. Multi-byte UTF-8 characters split
  * across chunks are decoded correctly.
  *
- * "\n", "\r\n" and a lone "\r" all end a line (readline's rule); the terminator is not part of
- * Frame.raw, so writeLine re-terminates every forwarded line with "\n".
- *
- * A line longer than `maxLineBytes` stops the reader and calls `onOverflow`. Nothing from the
- * chunk that brought it is delivered: the stream is being torn down at that point.
+ * "\n", "\r\n" and a lone "\r" all end a line; the terminator is not part of Frame.raw, so writeLine
+ * re-terminates every forwarded line with "\n". Nothing else does: U+2028 is legal inside a JSON
+ * string. At most `maxLineBytes` of one line is ever held in memory, which readline cannot promise.
  *
  * Returns a function that stops the reader: no frame is delivered after it is called, even for
  * lines already buffered. Errors on `input` are left to the caller's own "error" listener.
@@ -114,46 +145,87 @@ export interface ReadFramesOptions {
  */
 export function readFrames(input: Readable, onFrame: (frame: Frame) => void, options: ReadFramesOptions = {}): () => void {
   const maxLineBytes = options.maxLineBytes ?? MAX_LINE_BYTES;
-  const onOverflow = options.onOverflow ?? (() => input.destroy());
-  // terminal: false, or a TTY stdin would get line editing and echo.
-  const reader = createInterface({ input, crlfDelay: Infinity, terminal: false });
-  // readline re-emits input errors on the interface; without a listener that is an uncaught
-  // exception, even though the caller handles the same error on `input`.
-  reader.on("error", () => {});
   let closed = false;
-  // readline keeps emitting lines already split from the current chunk after close().
-  reader.on("line", (line) => {
-    if (!closed) onFrame(parseLine(line));
-  });
+  let parts: Buffer[] = [];
+  let length = 0;
+  /** The ends of the current line once it is too long; undefined while it is not. */
+  let oversized: { head: Buffer; tail: Buffer } | undefined;
+  /** The last chunk ended in "\r": a "\n" opening the next one belongs to it. */
+  let afterCr = false;
 
-  // Bytes received since the last line terminator. Runs before readline's own listener, so an
-  // oversized line is caught before readline delivers it.
-  let unterminated = 0;
-  const measure = (chunk: Buffer | string) => {
-    if (closed) return;
-    const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-    let start = 0;
-    let longest = 0;
-    for (let i = 0; i < bytes.length; i++) {
-      if (bytes[i] !== 0x0a && bytes[i] !== 0x0d) continue;
-      longest = Math.max(longest, unterminated + i - start);
-      unterminated = 0;
-      start = i + 1;
+  const append = (bytes: Buffer) => {
+    length += bytes.length;
+    if (oversized !== undefined) {
+      oversized.tail = Buffer.from(Buffer.concat([oversized.tail, bytes.subarray(-EDGE_BYTES)]).subarray(-EDGE_BYTES));
+      return;
     }
-    unterminated += bytes.length - start;
-    if (Math.max(longest, unterminated) > maxLineBytes) {
+    parts.push(bytes);
+    if (length <= maxLineBytes) return;
+    if (options.onOversized === undefined) {
       stop();
-      onOverflow();
+      input.destroy();
+      return;
     }
+    const line = Buffer.concat(parts);
+    oversized = { head: Buffer.from(line.subarray(0, EDGE_BYTES)), tail: Buffer.from(line.subarray(-EDGE_BYTES)) };
+    parts = [];
   };
-  input.prependListener("data", measure);
-
+  const finish = () => {
+    const line = oversized ?? (parts.length === 1 ? parts[0]! : Buffer.concat(parts)).toString("utf8");
+    parts = [];
+    length = 0;
+    oversized = undefined;
+    if (typeof line === "string") onFrame(parseLine(line));
+    else options.onOversized!(line.head.toString("utf8"), line.tail.toString("utf8"));
+  };
+  const onData = (chunk: Buffer | string) => {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    let start = afterCr && bytes[0] === LF ? 1 : 0;
+    if (bytes.length > 0) afterCr = false;
+    // Each terminator is searched for only once per chunk, so many short lines stay linear.
+    let lf = bytes.indexOf(LF, start);
+    let cr = bytes.indexOf(CR, start);
+    while (!closed && (lf !== -1 || cr !== -1)) {
+      const end = cr === -1 || (lf !== -1 && lf < cr) ? lf : cr;
+      append(bytes.subarray(start, end));
+      if (closed) return;
+      start = end + 1;
+      if (end === cr) {
+        if (bytes[start] === LF) start++;
+        else if (start === bytes.length) afterCr = true;
+      }
+      finish();
+      if (lf !== -1 && lf < start) lf = bytes.indexOf(LF, start);
+      if (cr !== -1 && cr < start) cr = bytes.indexOf(CR, start);
+    }
+    if (!closed && start < bytes.length) append(bytes.subarray(start));
+  };
+  const onEnd = () => {
+    if (!closed && length > 0) finish();
+  };
   const stop = () => {
+    if (closed) return;
     closed = true;
-    input.off("data", measure);
-    reader.close();
+    parts = [];
+    input.off("data", onData);
+    input.off("end", onEnd);
+    input.pause();
   };
+  input.on("data", onData);
+  input.on("end", onEnd);
   return stop;
+}
+
+/**
+ * The id of a message from the ends of its line, when it can be told for certain: before any nested
+ * value (`{"jsonrpc":"2.0","id":7,"result":...`) or after all of them (`...,"jsonrpc":"2.0","id":7}`),
+ * which is where MCP implementations write it.
+ */
+export function idFromEdges(head: string, tail: string): JsonRpcId | undefined {
+  const id = String.raw`"id"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+)`;
+  const first = new RegExp(String.raw`^\s*\{\s*(?:"(?:jsonrpc|method)"\s*:\s*"[^"\\]*"\s*,\s*)*${id}`).exec(head);
+  const last = first ?? new RegExp(String.raw`[}\]]\s*,\s*(?:"jsonrpc"\s*:\s*"2\.0"\s*,\s*)?${id}\s*(?:,\s*"jsonrpc"\s*:\s*"2\.0"\s*)?\}\s*$`).exec(tail);
+  return last === null ? undefined : (JSON.parse(last[1]!) as JsonRpcId);
 }
 
 /**

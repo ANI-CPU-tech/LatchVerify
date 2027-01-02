@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,6 +61,23 @@ describe("withFileLock", () => {
       await utimes(lock, old, old);
       expect(await withFileLock(lock, async () => "ran", { staleMs: 100 })).toBe("ran");
       expect(await readdir(dir)).toEqual([]);
+    }
+  });
+
+  it("takes over at once from a process that is gone, but not from a living one or one elsewhere", async () => {
+    let own = "";
+    await withFileLock(lock, async () => void (own = await readFile(lock, "utf8")));
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    await writeFile(lock, own.replace(/^\d+/, String(gone)));
+    const start = performance.now();
+    expect(await withFileLock(lock, async () => "ran")).toBe("ran");
+    expect(performance.now() - start).toBeLessThan(2_000);
+
+    for (const token of [own, own.replace(/^\d+@/, `${gone}@other-`)]) {
+      await writeFile(lock, token);
+      const from = performance.now();
+      await withFileLock(lock, async () => {}, { staleMs: 300 });
+      expect(performance.now() - from, token).toBeGreaterThan(250);
     }
   });
 

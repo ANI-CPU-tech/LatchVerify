@@ -302,7 +302,7 @@ export function Servers() {
               command and arguments of each entry change; its environment, where API keys live, is never read or written.
             </p>
           )}
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div className={`grid grid-cols-1 gap-4 ${report.clients.length > 1 ? "xl:grid-cols-2" : ""}`}>
             {report.clients.map((client) => (
               <ClientPanel key={client.id} client={client} summaries={byId} onChanged={reload} />
             ))}

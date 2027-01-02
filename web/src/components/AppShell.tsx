@@ -198,7 +198,7 @@ export function AppShell({ current, children }: { current: Page; children: React
               <span className="hidden sm:inline">{status.label}</span>
               <span className="sr-only sm:hidden">{status.label}</span>
             </span>
-            <button type="button" onClick={reload} disabled={busy} className={buttonClass("secondary", "sm")} aria-label="Refresh data">
+            <button type="button" onClick={reload} disabled={busy} className={`${buttonClass("secondary", "sm")} max-sm:h-8 max-sm:w-9 max-sm:justify-center`} aria-label="Refresh data">
               <RefreshIcon className={busy ? "motion-safe:animate-spin" : undefined} />
               <span className="hidden sm:inline">{busy ? "Loading" : "Refresh"}</span>
             </button>

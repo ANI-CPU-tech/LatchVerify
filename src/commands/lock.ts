@@ -127,6 +127,7 @@ export function diffLockfiles(before: LockFile, after: LockFile): string[] {
     if (!now.has(key)) return [`- ${key} removed`];
     const [a, b] = [was.get(key)!, now.get(key)!];
     if (!isDeepStrictEqual(a.hashes, b.hashes)) return [`~ ${key} definition changed`];
+    if (a.unread === true && b.unread !== true) return [`! ${key} text shown to the model though nobody approved it`];
     return isDeepStrictEqual(a.capabilities, b.capabilities) ? [] : [`~ ${key} recorded capabilities changed`];
   });
   const servers = [...new Set([...Object.keys(before.servers), ...Object.keys(after.servers)])].sort().flatMap((id) => {
